@@ -39,4 +39,9 @@ return [
         'key' => env('PAGESPEED_API_KEY'),
     ],
 
+    'ga4' => [
+        'credentials_path' => env('GA4_CREDENTIALS_PATH', storage_path('app/google-service-account.json')),
+        'credentials_json' => env('GA4_CREDENTIALS_JSON'),
+    ],
+
 ];

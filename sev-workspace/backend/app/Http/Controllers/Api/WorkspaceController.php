@@ -114,6 +114,7 @@ class WorkspaceController extends Controller
             'status' => $request->input('status', 'Em Produção'),
             'status_text' => $request->input('status_text', $request->input('statusText', 'Em Configuração')),
             'image' => $request->input('image', 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=900&q=80'),
+            'ga4_property_id' => $request->input('ga4_property_id'),
             'tags' => $request->input('tags', []),
             'domain' => $request->input('domain', ['current' => '', 'future' => '', 'dnsProvider' => '']),
             'palette' => $request->input('palette', []),

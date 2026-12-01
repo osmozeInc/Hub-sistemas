@@ -257,13 +257,25 @@ const EMPTY_PROJECT_TEMPLATE = {
     }
   ],
   notes: '',
+  ga4_property_id: '',
   health: {
     skipLighthouse: false,
     skipIndexing: false,
+    clarityUrl: '',
     lighthouse: { perf: 0, seo: 0, best: 0, a11y: 0 },
-    tools: { ga4: false, gsc: false, sitemap: false, robots: false }
+    tools: { ga4: false, gsc: false, sitemap: false, robots: false, clarity: false }
   },
-  analyticsSummary: { period: 'Mês Atual', totalClicks: 0, whatsappClicks: 0, topPage: '/index.html' }
+  analyticsSummary: {
+    period: 'Últimos 30 dias',
+    activeUsers: 0,
+    sessions: 0,
+    totalClicks: 0,
+    whatsappClicks: 0,
+    engagementCount: 0,
+    topPage: '/',
+    topSource: '',
+    topCity: ''
+  }
 };
 
 const getStageMeta = (status) => {
@@ -334,11 +346,17 @@ const normalizeProject = (p) => ({
   ...p,
   statusText: p.statusText ?? p.status_text ?? 'Ativo',
   notes: p.notes ?? '',
+  ga4_property_id: p.ga4_property_id ?? '',
   analyticsSummary: p.analyticsSummary || p.analytics_summary || {
-    period: 'Mês Atual',
+    period: 'Últimos 30 dias',
+    activeUsers: 0,
+    sessions: 0,
     totalClicks: 0,
     whatsappClicks: 0,
-    topPage: '/index.html'
+    engagementCount: 0,
+    topPage: '/',
+    topSource: '',
+    topCity: ''
   },
   tags: Array.isArray(p.tags) ? p.tags : [],
   palette: Array.isArray(p.palette) ? p.palette : [],
@@ -346,9 +364,11 @@ const normalizeProject = (p) => ({
   routes: Array.isArray(p.routes) ? p.routes : [],
   infrastructure: Array.isArray(p.infrastructure) ? p.infrastructure : [],
   domain: p.domain || { current: '', future: '', dnsProvider: '' },
-  health: p.health || {
-    lighthouse: { perf: 0, seo: 0, best: 0, a11y: 0 },
-    tools: { ga4: false, gsc: false, sitemap: false, robots: false }
+  health: {
+    clarityUrl: '',
+    ...(p.health || {}),
+    lighthouse: { perf: 0, seo: 0, best: 0, a11y: 0, ...(p.health?.lighthouse || {}) },
+    tools: { ga4: false, gsc: false, sitemap: false, robots: false, clarity: false, ...(p.health?.tools || {}) }
   }
 });
 
@@ -860,6 +880,13 @@ export default function ProjectWorkspaceHub() {
     description: '',
     content: ''
   });
+
+  const [isSyncingGa4, setIsSyncingGa4] = useState(false);
+  const [ga4Feedback, setGa4Feedback] = useState(null);
+
+  useEffect(() => {
+    setGa4Feedback(null);
+  }, [selectedProjectId]);
 
   const [confirmDialog, setConfirmDialog] = useState(null);
 
@@ -1451,6 +1478,29 @@ export default function ProjectWorkspaceHub() {
       .catch(() => setIsAuditing(false));
   };
 
+  const handleSyncGa4 = () => {
+    if (!canEdit) return;
+    setIsSyncingGa4(true);
+    setGa4Feedback(null);
+    apiFetch(`${API_BASE}/projects/${selectedProject.id}/ga4`, { method: 'POST' })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Erro ao sincronizar GA4');
+        return data;
+      })
+      .then((updatedProj) => {
+        const normalized = normalizeProject(updatedProj);
+        setProjects((prev) => prev.map((p) => (p.id === normalized.id ? normalized : p)));
+        setIsSyncingGa4(false);
+        setGa4Feedback({ type: 'ok', text: 'Métricas atualizadas direto do GA4.' });
+        setTimeout(() => setGa4Feedback(null), 4000);
+      })
+      .catch((err) => {
+        setIsSyncingGa4(false);
+        setGa4Feedback({ type: 'err', text: err.message });
+      });
+  };
+
   const handleShareClientPortal = () => {
     const existingToken = selectedProject.domain?.share_token;
     if (existingToken) {
@@ -1523,9 +1573,36 @@ export default function ProjectWorkspaceHub() {
   };
 
   const generateWhatsAppReport = (project) => {
-    const { period, totalClicks, whatsappClicks, topPage } = project.analyticsSummary;
-    return `Olá! Segue o resumo de desempenho da página *${project.title}* referente a *${period}*:\n\n📊 *Acessos e Cliques Totais:* ${totalClicks}\n💬 *Cliques para Contato (WhatsApp):* ${whatsappClicks}\n🔥 *Rota mais acessada:* ${topPage}\n✅ *Status Técnico (SSL/SEO):* 100% Operacional`;
-  };
+  const s = project.analyticsSummary || {};
+  const period = s.period || 'Últimos 30 dias';
+  const users = s.activeUsers ?? s.totalClicks ?? 0;
+  const sessions = s.sessions ?? 0;
+  const whatsapp = s.whatsappClicks ?? 0;
+  const engagement = s.engagementCount ?? 0;
+
+  const lines = [
+    `Olá! Segue o resumo de desempenho da página *${project.title}* referente a *${period}*:`,
+    '',
+    `👥 *Usuários:* ${users}${sessions > 0 ? ` (${sessions} sessões)` : ''}`,
+    `💬 *Cliques no WhatsApp:* ${whatsapp}`
+  ];
+
+  if (engagement > 0) {
+    lines.push(`⚡ *Interações / Engajamento:* ${engagement}`);
+  }
+  if (s.topSource) {
+    lines.push(`🎯 *Canal que mais converteu:* ${s.topSource}`);
+  }
+  if (s.topCity) {
+    lines.push(`📍 *Cidade/Plano em destaque:* ${s.topCity}`);
+  }
+  if (!s.topSource && !s.topCity && s.topPage && s.topPage !== '/index.html' && s.topPage !== '/') {
+    lines.push(`🔥 *Rota mais acessada:* ${s.topPage}`);
+  }
+
+  lines.push('✅ *Status Técnico (SSL/SEO):* 100% Operacional');
+  return lines.join('\n');
+};
 
   const activeStageMeta = getStageMeta(selectedProject.status);
 
@@ -2303,51 +2380,76 @@ export default function ProjectWorkspaceHub() {
                                 { key: 'ga4', label: 'Google Analytics 4 (GA4)', desc: 'Rastreamento de tráfego e cliques' },
                                 { key: 'gsc', label: 'Google Search Console', desc: 'Propriedade verificada no Google' },
                                 { key: 'sitemap', label: 'Arquivo sitemap.xml', desc: 'Índice de rotas enviado ao GSC' },
-                                { key: 'robots', label: 'Arquivo robots.txt', desc: 'Permissões de crawling ativas' }
+                                { key: 'robots', label: 'Arquivo robots.txt', desc: 'Permissões de crawling ativas' },
+                                { key: 'clarity', label: 'Microsoft Clarity', desc: 'Mapas de calor e gravações de sessão' }
                               ].map((tool) => {
-                                const isActive = selectedProject.health.tools[tool.key];
+                                const isActive = Boolean(selectedProject.health?.tools?.[tool.key]);
+                                const clarityUrl = tool.key === 'clarity' ? selectedProject.health?.clarityUrl?.trim() : '';
+
                                 return (
-                                  <button
+                                  <div
                                     key={tool.key}
-                                    type="button"
+                                    role={canEdit ? 'button' : undefined}
+                                    tabIndex={canEdit ? 0 : undefined}
                                     onClick={() => toggleHealthTool(tool.key)}
-                                    className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
-                                      !canEdit ? 'cursor-default' : ''
+                                    onKeyDown={(e) => {
+                                      if (canEdit && (e.key === 'Enter' || e.key === ' ')) {
+                                        e.preventDefault();
+                                        toggleHealthTool(tool.key);
+                                      }
+                                    }}
+                                    className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                                      canEdit ? 'cursor-pointer' : 'cursor-default'
                                     } ${
                                       isActive
                                         ? 'bg-emerald-950/20 border-emerald-500/25 hover:border-emerald-400/50'
                                         : 'bg-rose-950/20 border-rose-500/25 hover:border-rose-400/50'
                                     }`}
                                   >
-                                    <div>
+                                    <div className="min-w-0">
                                       <p className="text-xs font-medium text-slate-200">{tool.label}</p>
                                       <p className="text-[10px] text-slate-400">{tool.desc}</p>
                                     </div>
 
-                                    <div
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 ${
-                                        isActive
-                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                          : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                                      }`}
-                                    >
-                                      {isActive ? (
-                                        <>
-                                          <ShieldCheck className="w-3.5 h-3.5" />
-                                          <span>Ativo</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <AlertCircle className="w-3.5 h-3.5" />
-                                          <span>Pendente</span>
-                                        </>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {clarityUrl && (
+                                        <a
+                                          href={clarityUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          onClick={(e) => e.stopPropagation()}
+                                          title="Abrir painel no Microsoft Clarity"
+                                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-slate-300 hover:text-cyan-200 transition"
+                                        >
+                                          <ExternalLink className="w-3.5 h-3.5" />
+                                        </a>
                                       )}
+
+                                      <div
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 ${
+                                          isActive
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                        }`}
+                                      >
+                                        {isActive ? (
+                                          <>
+                                            <ShieldCheck className="w-3.5 h-3.5" />
+                                            <span>Ativo</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <AlertCircle className="w-3.5 h-3.5" />
+                                            <span>Pendente</span>
+                                          </>
+                                        )}
+                                      </div>
                                     </div>
-                                  </button>
+                                  </div>
                                 );
                               })}
 
-                              {/* Resumo GA4 p/ WhatsApp (visível apenas com monitoramento ativo) */}
+                              {/* Resumo GA4 p/ WhatsApp */}
                               <div className="pt-4 mt-2 border-t border-white/10">
                                 <div className="p-3.5 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
                                   <div className="flex items-center justify-between gap-2">
@@ -2370,30 +2472,75 @@ export default function ProjectWorkspaceHub() {
                                   </div>
 
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                    <p className="text-[11px] text-slate-300 leading-relaxed">
-                                      Cliques totais: <strong>{selectedProject.analyticsSummary.totalClicks}</strong> · WhatsApp: <strong>{selectedProject.analyticsSummary.whatsappClicks}</strong> · Destaque: <code className="text-cyan-300">{selectedProject.analyticsSummary.topPage}</code>
-                                    </p>
+                                    <div className="text-[11px] text-slate-300 leading-relaxed space-y-0.5">
+                                      <p>
+                                        Usuários: <strong>{selectedProject.analyticsSummary.activeUsers ?? selectedProject.analyticsSummary.totalClicks ?? 0}</strong>
+                                        {selectedProject.analyticsSummary.sessions > 0 && (
+                                          <> · Sessões: <strong>{selectedProject.analyticsSummary.sessions}</strong></>
+                                        )}
+                                        {' '}· WhatsApp: <strong className="text-emerald-300">{selectedProject.analyticsSummary.whatsappClicks ?? 0}</strong>
+                                        {(selectedProject.analyticsSummary.engagementCount ?? 0) > 0 && (
+                                          <> · Engajamento: <strong>{selectedProject.analyticsSummary.engagementCount}</strong></>
+                                        )}
+                                      </p>
+                                      <p className="text-slate-400">
+                                        {selectedProject.analyticsSummary.topSource || selectedProject.analyticsSummary.topCity ? (
+                                          <>
+                                            {selectedProject.analyticsSummary.topSource && (
+                                              <>Canal: <span className="text-cyan-300 font-medium">{selectedProject.analyticsSummary.topSource}</span></>
+                                            )}
+                                            {selectedProject.analyticsSummary.topSource && selectedProject.analyticsSummary.topCity && ' · '}
+                                            {selectedProject.analyticsSummary.topCity && (
+                                              <>Cidade: <span className="text-indigo-300 font-medium">{selectedProject.analyticsSummary.topCity}</span></>
+                                            )}
+                                          </>
+                                        ) : (
+                                          <>Destaque: <code className="text-cyan-300">{selectedProject.analyticsSummary.topPage || 'Aguardando dados'}</code></>
+                                        )}
+                                      </p>
+                                    </div>
 
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleCopy(generateWhatsAppReport(selectedProject), `report-${selectedProject.id}`)
-                                      }
-                                      className="shrink-0 self-start sm:self-center px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-[11px] font-medium text-slate-200 hover:text-cyan-200 flex items-center gap-1.5 transition"
-                                    >
-                                      {copiedKey === `report-${selectedProject.id}` ? (
-                                        <>
-                                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                          <span>Copiado</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy className="w-3.5 h-3.5 text-cyan-400" />
-                                          <span>Copiar</span>
-                                        </>
+                                    <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          onClick={handleSyncGa4}
+                                          disabled={isSyncingGa4}
+                                          title="Sincronizar últimos 30 dias via API do GA4"
+                                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-medium text-emerald-200 flex items-center gap-1.5 transition disabled:opacity-50"
+                                        >
+                                          <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isSyncingGa4 ? 'animate-spin' : ''}`} />
+                                          <span>{isSyncingGa4 ? 'Sync...' : 'Sync GA4'}</span>
+                                        </button>
                                       )}
-                                    </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCopy(generateWhatsAppReport(selectedProject), `report-${selectedProject.id}`)
+                                        }
+                                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-[11px] font-medium text-slate-200 hover:text-cyan-200 flex items-center gap-1.5 transition"
+                                      >
+                                        {copiedKey === `report-${selectedProject.id}` ? (
+                                          <>
+                                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                            <span>Copiado</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-3.5 h-3.5 text-cyan-400" />
+                                            <span>Copiar</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
                                   </div>
+
+                                  {ga4Feedback && (
+                                    <p className={`text-[11px] ${ga4Feedback.type === 'err' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                      {ga4Feedback.text}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -4389,70 +4536,152 @@ export default function ProjectWorkspaceHub() {
                     </div>
                   </div>
 
-                  <div className="pt-4 border-t border-white/10">
-                    <div className={`pt-4 border-t border-white/10 ${isIndexingSkipped(draftProject.health) ? 'opacity-40 pointer-events-none' : ''}`}>
-                    <h3 className="text-sm font-bold text-white mb-3">Dados do Resumo Mensal GA4 (Para WhatsApp)</h3>
-                      <div>
-                        <label className="block text-xs text-slate-400 mb-1">Período / Mês</label>
-                        <input
-                          type="text"
-                          value={draftProject.analyticsSummary.period}
-                          onChange={(e) =>
-                            setDraftProject({
-                              ...draftProject,
-                              analyticsSummary: { ...draftProject.analyticsSummary, period: e.target.value }
-                            })
-                          }
-                          className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
-                        />
+                  <div className={`pt-4 border-t border-white/10 space-y-5 ${isIndexingSkipped(draftProject.health) ? 'opacity-40 pointer-events-none' : ''}`}>
+                    {/* Integrações: GA4 Property ID + Clarity URL */}
+                    <div>
+                      <h3 className="text-sm font-bold text-white mb-3">Integrações de Analytics & Mapas de Calor</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">
+                            GA4 Property ID (somente números, não usar G-...)
+                          </label>
+                          <input
+                            type="text"
+                            value={draftProject.ga4_property_id || ''}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                ga4_property_id: e.target.value.replace(/\D/g, '')
+                              })
+                            }
+                            placeholder="Ex: 459182736"
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-cyan-300"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">
+                            URL do Painel Microsoft Clarity
+                          </label>
+                          <input
+                            type="url"
+                            value={draftProject.health?.clarityUrl || ''}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                health: {
+                                  ...draftProject.health,
+                                  clarityUrl: e.target.value
+                                }
+                              })
+                            }
+                            placeholder="https://clarity.microsoft.com/projects/view/..."
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-200"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-xs text-slate-400 mb-1">Total de Cliques</label>
-                        <input
-                          type="number"
-                          value={draftProject.analyticsSummary.totalClicks}
-                          onChange={(e) =>
-                            setDraftProject({
-                              ...draftProject,
-                              analyticsSummary: {
-                                ...draftProject.analyticsSummary,
-                                totalClicks: Number(e.target.value)
-                              }
-                            })
-                          }
-                          className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-slate-400 mb-1">Cliques no WhatsApp</label>
-                        <input
-                          type="number"
-                          value={draftProject.analyticsSummary.whatsappClicks}
-                          onChange={(e) =>
-                            setDraftProject({
-                              ...draftProject,
-                              analyticsSummary: {
-                                ...draftProject.analyticsSummary,
-                                whatsappClicks: Number(e.target.value)
-                              }
-                            })
-                          }
-                          className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-slate-400 mb-1">Rota Mais Acessada</label>
-                        <input
-                          type="text"
-                          value={draftProject.analyticsSummary.topPage}
-                          onChange={(e) =>
-                            setDraftProject({
-                              ...draftProject,
-                              analyticsSummary: { ...draftProject.analyticsSummary, topPage: e.target.value }
-                            })
-                          }
-                          className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2 text-xs font-mono text-cyan-300"
-                        />
+                    </div>
+
+                    {/* Dados do Resumo Mensal GA4 */}
+                    <div>
+                      <h3 className="text-sm font-bold text-white mb-3">Dados do Resumo GA4 (Preenchidos no Sync ou Manualmente)</h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Período</label>
+                          <input
+                            type="text"
+                            value={draftProject.analyticsSummary?.period || ''}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: { ...draftProject.analyticsSummary, period: e.target.value }
+                              })
+                            }
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Usuários</label>
+                          <input
+                            type="number"
+                            value={draftProject.analyticsSummary?.activeUsers ?? draftProject.analyticsSummary?.totalClicks ?? 0}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: {
+                                  ...draftProject.analyticsSummary,
+                                  activeUsers: Number(e.target.value),
+                                  totalClicks: Number(e.target.value)
+                                }
+                              })
+                            }
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Cliques no WhatsApp</label>
+                          <input
+                            type="number"
+                            value={draftProject.analyticsSummary?.whatsappClicks ?? 0}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: {
+                                  ...draftProject.analyticsSummary,
+                                  whatsappClicks: Number(e.target.value)
+                                }
+                              })
+                            }
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Interações / Engajamento</label>
+                          <input
+                            type="number"
+                            value={draftProject.analyticsSummary?.engagementCount ?? 0}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: {
+                                  ...draftProject.analyticsSummary,
+                                  engagementCount: Number(e.target.value)
+                                }
+                              })
+                            }
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Canal que mais converteu</label>
+                          <input
+                            type="text"
+                            value={draftProject.analyticsSummary?.topSource || ''}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: { ...draftProject.analyticsSummary, topSource: e.target.value }
+                              })
+                            }
+                            placeholder="Ex: Simulador, Chat, Topo"
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs text-cyan-300"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Cidade / Plano em destaque</label>
+                          <input
+                            type="text"
+                            value={draftProject.analyticsSummary?.topCity || ''}
+                            onChange={(e) =>
+                              setDraftProject({
+                                ...draftProject,
+                                analyticsSummary: { ...draftProject.analyticsSummary, topCity: e.target.value }
+                              })
+                            }
+                            placeholder="Ex: Forquilha, Sobral"
+                            className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs text-indigo-300"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
