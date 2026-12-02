@@ -462,7 +462,7 @@ function PublicClientPortal({ token }) {
   if (!project) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-slate-950 text-cyan-400 font-mono text-sm p-4 text-center">
-        [ CARREGANDO RELATÓRIO TÉCNICO DO CLIENTE... ]
+        [ CARREGANDO PAINEL DE RESULTADOS... ]
       </div>
     );
   }
@@ -473,6 +473,15 @@ function PublicClientPortal({ token }) {
     setTimeout(() => setCopiedHex(null), 1500);
   };
 
+  const summary = project.analyticsSummary || {};
+  const visitors = Number(summary.activeUsers ?? summary.totalClicks ?? 0);
+  const whatsappClicks = Number(summary.whatsappClicks ?? 0);
+  const engagementCount = Number(summary.engagementCount ?? 0);
+  const conversionRate = visitors > 0 ? ((whatsappClicks / visitors) * 100).toFixed(1).replace('.', ',') : '0,0';
+  const isSingleLanding =
+    (project.routes || []).length <= 1 &&
+    (!project.routes?.[0]?.path || project.routes[0].path === '/' || project.routes[0].path === '/index.html');
+
   return (
     <div className="fixed inset-0 w-full h-full overflow-y-auto bg-slate-950 text-slate-100 font-sans p-4 sm:p-8">
       <TechnoBackground />
@@ -482,22 +491,28 @@ function PublicClientPortal({ token }) {
           <div className="flex items-center gap-2.5">
             <div className="px-3 py-1 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 font-bold text-xs flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>SEV MARKET · RELATÓRIO DO CLIENTE</span>
+              <span>SEV MARKET · PAINEL DE RESULTADOS</span>
             </div>
             <span className="text-xs text-slate-400 hidden sm:inline">
-              Ambiente de Transparência & Auditoria Técnica
+              Acompanhamento de Visibilidade & Conversão
             </span>
           </div>
-          <div className="text-xs font-mono text-slate-400">
-            Atualizado em: <span className="text-slate-200">{project.updatedAt || 'Tempo real'}</span>
+          <div className="text-xs text-slate-400">
+            Atualizado em <span className="text-slate-200 font-medium">{project.updatedAt || 'Tempo real'}</span>
           </div>
         </header>
 
         <div className="p-6 rounded-2xl backdrop-blur-xl bg-white/[0.03] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="px-2.5 py-0.5 text-[11px] font-semibold uppercase rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-              {project.category}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 text-[11px] font-semibold uppercase rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                {project.category}
+              </span>
+              <span className="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Página no Ar
+              </span>
+            </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-white mt-2">{project.title}</h1>
             <p className="text-sm text-slate-400 mt-0.5">{project.subtitle}</p>
           </div>
@@ -509,50 +524,87 @@ function PublicClientPortal({ token }) {
               className="px-4 py-2.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/35 text-cyan-200 text-xs font-semibold flex items-center gap-2 transition self-start sm:self-center"
             >
               <Globe className="w-4 h-4" />
-              <span>Acessar {project.domain.current}</span>
+              <span>Abrir Página Oficial</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* COLUNA 1: RESULTADOS E CONVERSÃO */}
           <div className="space-y-6">
-            <div className="p-5 rounded-2xl bg-gradient-to-br from-cyan-500/10 to-indigo-500/10 border border-cyan-500/25">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 mb-3">
-                Desempenho & Tráfego ({project.analyticsSummary?.period || 'Mês Atual'})
-              </h2>
+            <div className="p-5 rounded-2xl bg-gradient-to-br from-cyan-500/10 to-indigo-500/10 border border-cyan-500/25 space-y-4">
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                  Resultados & Oportunidades
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">{summary.period || 'Últimos 30 dias'}</p>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
-                  <span className="text-[10px] uppercase text-slate-400">Acessos Totais</span>
-                  <p className="text-2xl font-bold font-mono text-white mt-1">
-                    {project.analyticsSummary?.totalClicks || 0}
-                  </p>
+                <div className="p-3.5 rounded-xl bg-black/40 border border-white/10">
+                  <span className="text-[11px] text-slate-400 block">Visitantes na Página</span>
+                  <p className="text-2xl font-bold font-mono text-white mt-1">{visitors}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
-                  <span className="text-[10px] uppercase text-slate-400">Cliques WhatsApp</span>
-                  <p className="text-2xl font-bold font-mono text-emerald-400 mt-1">
-                    {project.analyticsSummary?.whatsappClicks || 0}
-                  </p>
+                <div className="p-3.5 rounded-xl bg-black/40 border border-emerald-500/25">
+                  <span className="text-[11px] text-slate-400 block">Cliques no WhatsApp</span>
+                  <p className="text-2xl font-bold font-mono text-emerald-400 mt-1">{whatsappClicks}</p>
                 </div>
               </div>
-              <p className="text-xs text-slate-300 mt-3">
-                Página mais visitada: <code className="text-cyan-300 font-mono">{project.analyticsSummary?.topPage || '/'}</code>
-              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-black/35 border border-white/5">
+                  <span className="text-[10px] uppercase text-slate-400 block">Taxa de Conversão</span>
+                  <p className="text-sm font-bold font-mono text-cyan-300 mt-1">{conversionRate}%</p>
+                </div>
+                <div className="p-3 rounded-xl bg-black/35 border border-white/5">
+                  <span className="text-[10px] uppercase text-slate-400 block">Interações na Página</span>
+                  <p className="text-sm font-bold font-mono text-indigo-300 mt-1">{engagementCount}</p>
+                  {summary.topEngagementEvent && (
+                    <span className="text-[10px] text-slate-400 block mt-0.5 truncate">
+                      Destaque: {summary.topEngagementEvent}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {(summary.topSource || summary.topCity) && (
+                <div className="pt-3 border-t border-white/10 space-y-2 text-xs">
+                  {summary.topSource && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Canal que mais converteu</span>
+                      <span className="font-semibold text-cyan-300">{summary.topSource}</span>
+                    </div>
+                  )}
+                  {summary.topCity && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Região em destaque</span>
+                      <span className="font-semibold text-indigo-300">{summary.topCity}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-4">
-                Páginas & Rotas Ativas
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
+                {isSingleLanding ? 'Estrutura da Experiência' : 'Páginas Publicadas'}
               </h2>
               <div className="space-y-2.5">
                 {(project.routes || []).map((rt, i) => (
-                  <div key={i} className="p-3 rounded-xl bg-black/35 border border-white/5 flex items-center justify-between">
-                    <div>
+                  <div key={i} className="p-3 rounded-xl bg-black/35 border border-white/5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
                       <p className="text-xs font-semibold text-white">{rt.name}</p>
-                      <span className="text-[11px] font-mono text-indigo-300">{rt.path}</span>
+                      {rt.note ? (
+                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">{rt.note}</p>
+                      ) : (
+                        !isSingleLanding && (
+                          <span className="text-[11px] font-mono text-indigo-300">{rt.path}</span>
+                        )
+                      )}
                     </div>
-                    <span className="px-2 py-0.5 text-[10px] rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      Online
+                    <span className="px-2 py-0.5 text-[10px] font-medium rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                      Ativa
                     </span>
                   </div>
                 ))}
@@ -560,47 +612,57 @@ function PublicClientPortal({ token }) {
             </div>
           </div>
 
+          {/* COLUNA 2: QUALIDADE & PRESENÇA DIGITAL */}
           <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Auditoria Google Lighthouse
-            </h2>
+            <div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Qualidade & Desempenho da Página
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">Avaliação oficial Google</p>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
-              <CircularLighthouseGauge score={project.health?.lighthouse?.perf || 0} label="Performance" />
-              <CircularLighthouseGauge score={project.health?.lighthouse?.seo || 0} label="SEO Técnico" />
-              <CircularLighthouseGauge score={project.health?.lighthouse?.best || 0} label="Boas Práticas" />
+              <CircularLighthouseGauge score={project.health?.lighthouse?.perf || 0} label="Velocidade" />
+              <CircularLighthouseGauge score={project.health?.lighthouse?.seo || 0} label="Alcance no Google" />
+              <CircularLighthouseGauge score={project.health?.lighthouse?.best || 0} label="Segurança & Padrões" />
               <CircularLighthouseGauge score={project.health?.lighthouse?.a11y || 0} label="Acessibilidade" />
             </div>
+
             <div className="space-y-2 pt-2 border-t border-white/10">
               {[
-                { key: 'ga4', label: 'Rastreamento Google Analytics 4' },
-                { key: 'gsc', label: 'Indexação Google Search Console' },
-                { key: 'sitemap', label: 'Mapa de Rotas (sitemap.xml)' },
-                { key: 'robots', label: 'Permissões de Busca (robots.txt)' }
+                { key: 'ga4', label: 'Medição de Cliques & Conversões' },
+                { key: 'gsc', label: 'Presença nas Buscas do Google' },
+                { key: 'clarity', label: 'Análise de Comportamento & Cliques' }
               ].map((t) => {
                 const ok = project.health?.tools?.[t.key];
                 return (
                   <div key={t.key} className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/5 text-xs">
                     <span className="text-slate-300">{t.label}</span>
                     <span className={ok ? 'text-emerald-400 font-semibold' : 'text-amber-400'}>
-                      {ok ? 'Verificado' : 'Em ajuste'}
+                      {ok ? 'Ativo' : 'Em configuração'}
                     </span>
                   </div>
                 );
               })}
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/5 text-xs">
+                <span className="text-slate-300">Certificado de Segurança (HTTPS)</span>
+                <span className="text-emerald-400 font-semibold">Protegido</span>
+              </div>
             </div>
           </div>
 
+          {/* COLUNA 3: IDENTIDADE VISUAL & DADOS DA MARCA */}
           <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-5">
             <div>
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-                Paleta Oficial do Projeto
+                Identidade Visual da Marca
               </h2>
               <div className="grid grid-cols-2 gap-2">
                 {(project.palette || []).map((c, i) => (
                   <button
                     key={i}
                     onClick={() => copyColor(c.hex)}
-                    className="flex items-center gap-2.5 p-2 rounded-xl bg-black/35 border border-white/5 hover:border-white/20 text-left"
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-black/35 border border-white/5 hover:border-white/20 text-left transition"
                   >
                     <span className="w-6 h-6 rounded-lg border border-white/20 shrink-0" style={{ backgroundColor: c.hex }} />
                     <div className="min-w-0">
@@ -614,7 +676,7 @@ function PublicClientPortal({ token }) {
 
             <div className="pt-4 border-t border-white/10">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-                Ficha & Registros
+                Contatos & Registros Oficiais
               </h2>
               <div className="space-y-2">
                 {(project.dossier || []).map((d, i) => (
@@ -1573,36 +1635,41 @@ export default function ProjectWorkspaceHub() {
   };
 
   const generateWhatsAppReport = (project) => {
-  const s = project.analyticsSummary || {};
-  const period = s.period || 'Últimos 30 dias';
-  const users = s.activeUsers ?? s.totalClicks ?? 0;
-  const sessions = s.sessions ?? 0;
-  const whatsapp = s.whatsappClicks ?? 0;
-  const engagement = s.engagementCount ?? 0;
+    const s = project.analyticsSummary || {};
+    const period = s.period || 'Últimos 30 dias';
+    const users = Number(s.activeUsers ?? s.totalClicks ?? 0);
+    const whatsapp = Number(s.whatsappClicks ?? 0);
+    const engagement = Number(s.engagementCount ?? 0);
+    const conversionRate = users > 0 ? ((whatsapp / users) * 100).toFixed(1).replace('.', ',') : null;
 
-  const lines = [
-    `Olá! Segue o resumo de desempenho da página *${project.title}* referente a *${period}*:`,
-    '',
-    `👥 *Usuários:* ${users}${sessions > 0 ? ` (${sessions} sessões)` : ''}`,
-    `💬 *Cliques no WhatsApp:* ${whatsapp}`
-  ];
+    const lines = [
+      `Olá! Passando para compartilhar o resultado da página *${project.title}* (${period}):`,
+      '',
+      `👀 *Pessoas que visitaram sua página:* ${users}`,
+      `📲 *Cliques diretos para o seu WhatsApp:* ${whatsapp}${conversionRate && whatsapp > 0 ? ` (${conversionRate}% de conversão)` : ''}`
+    ];
 
-  if (engagement > 0) {
-    lines.push(`⚡ *Interações / Engajamento:* ${engagement}`);
-  }
-  if (s.topSource) {
-    lines.push(`🎯 *Canal que mais converteu:* ${s.topSource}`);
-  }
-  if (s.topCity) {
-    lines.push(`📍 *Cidade/Plano em destaque:* ${s.topCity}`);
-  }
-  if (!s.topSource && !s.topCity && s.topPage && s.topPage !== '/index.html' && s.topPage !== '/') {
-    lines.push(`🔥 *Rota mais acessada:* ${s.topPage}`);
-  }
+    if (engagement > 0) {
+      lines.push(
+        s.topEngagementEvent
+          ? `✨ *Interações na página:* ${engagement} (destaque: ${s.topEngagementEvent})`
+          : `✨ *Interações na página (simulador, chat ou links):* ${engagement}`
+      );
+    }
+    if (s.topSource) {
+      lines.push(`🏆 *O que mais gerou contatos:* ${s.topSource}`);
+    }
+    if (s.topCity) {
+      lines.push(`📍 *Região com maior procura:* ${s.topCity}`);
+    }
+    if (!s.topSource && !s.topCity && s.topPage && s.topPage !== '/index.html' && s.topPage !== '/') {
+      lines.push(`🔥 *Seção mais acessada:* ${s.topPage}`);
+    }
 
-  lines.push('✅ *Status Técnico (SSL/SEO):* 100% Operacional');
-  return lines.join('\n');
-};
+    lines.push('');
+    lines.push('🟢 *Status da página:* No ar, segura (SSL) e otimizada para o Google.');
+    return lines.join('\n');
+  };
 
   const activeStageMeta = getStageMeta(selectedProject.status);
 

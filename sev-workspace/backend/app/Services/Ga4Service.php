@@ -66,6 +66,8 @@ class Ga4Service
 
             $whatsappClicks = 0;
             $customEngagement = 0;
+            $topEngagementEvent = null;
+            $highestEngagementCount = 0;
 
             foreach ($eventsRes->getRows() as $row) {
                 $eventName = $row->getDimensionValues()[0]->getValue();
@@ -75,6 +77,10 @@ class Ga4Service
                     $whatsappClicks += $count;
                 } elseif (in_array($eventName, self::ENGAGEMENT_EVENTS, true)) {
                     $customEngagement += $count;
+                    if ($count > $highestEngagementCount) {
+                        $highestEngagementCount = $count;
+                        $topEngagementEvent = $this->humanizeEngagementEvent($eventName);
+                    }
                 }
             }
 
@@ -113,6 +119,9 @@ class Ga4Service
         $summary['pageViews'] = $totalViews;
         $summary['whatsappClicks'] = $whatsappClicks;
         $summary['engagementCount'] = $customEngagement > 0 ? $customEngagement : $engagedSessions;
+        $summary['topEngagementEvent'] = $customEngagement > 0
+            ? $topEngagementEvent
+            : ($engagedSessions > 0 ? 'Leitura ativa na página' : null);
         $summary['topPage'] = $topPage;
         $summary['topSource'] = $topSource;
         $summary['topCity'] = $topCity;
@@ -216,5 +225,17 @@ class Ga4Service
         }
 
         return $path;
+    }
+
+    private function humanizeEngagementEvent(string $eventName): string
+    {
+        return match ($eventName) {
+            'plan_simulator_interact' => 'Simulador de planos',
+            'chat_open' => 'Abertura do chat',
+            'chat_quick_reply' => 'Resposta rápida no chat',
+            'chat_message_sent' => 'Mensagem enviada no chat',
+            'contact_link_click' => 'Clique em canal de contato',
+            default => $eventName,
+        };
     }
 }

@@ -222,8 +222,13 @@ class WorkspaceController extends Controller
             return !empty($item['is_secret'])
                 || str_contains($cat, 'infra')
                 || str_contains($cat, 'senha')
+                || str_contains($cat, 'analytics')
+                || str_contains($cat, 'seo')
                 || str_contains($label, 'senha')
-                || str_contains($label, 'ssh');
+                || str_contains($label, 'ssh')
+                || str_contains($label, 'ga4')
+                || str_contains($label, 'measurement')
+                || str_contains($label, 'property');
         })->values()->all();
 
         return response()->json([
