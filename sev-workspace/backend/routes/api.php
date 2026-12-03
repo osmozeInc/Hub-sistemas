@@ -29,6 +29,12 @@ Route::prefix('workspace')->group(function () {
         Route::patch('/resources/{resource}', [WorkspaceController::class, 'updateResource']);
         Route::delete('/resources/{resource}', [WorkspaceController::class, 'destroyResource']);
 
+        // LEADS & CLIENTES (Apenas Admin, inclusive leitura)
+        Route::get('/leads', [WorkspaceController::class, 'indexLeads']);
+        Route::post('/leads', [WorkspaceController::class, 'storeLead']);
+        Route::patch('/leads/{lead}', [WorkspaceController::class, 'updateLead']);
+        Route::delete('/leads/{lead}', [WorkspaceController::class, 'destroyLead']);
+
         // GERENCIAMENTO DE USUÁRIOS (Apenas Admin)
         Route::post('/users', [WorkspaceController::class, 'storeUser']);
         Route::patch('/users/{user}', [WorkspaceController::class, 'updateUser']);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Lead;
 use App\Models\Project;
 use App\Models\Reminder;
 use App\Models\Resource;
@@ -12,6 +13,7 @@ use App\Services\Ga4Service;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class WorkspaceController extends Controller
 {
@@ -96,12 +98,15 @@ class WorkspaceController extends Controller
             'reminders' => Reminder::latest()->get(),
             'resources' => Resource::orderBy('id', 'asc')->get(),
             'users' => $isAdmin ? User::orderBy('id', 'asc')->get(['id', 'name', 'email', 'role', 'created_at']) : [],
+            // Leads são internos da agência: Leitor sempre recebe lista vazia
+            'leads' => $isAdmin ? Lead::orderByDesc('id')->get() : [],
         ]);
     }
 
     public function storeProject(Request $request)
     {
         $this->ensureAdmin($request);
+        $request->validate(['lead_id' => 'nullable|integer|exists:leads,id']);
 
         $title = $request->input('title', 'Novo Projeto');
         $id = $request->input('id') ?: Str::slug($title) . '-' . Str::lower(Str::random(4));
@@ -122,6 +127,7 @@ class WorkspaceController extends Controller
             'routes' => $request->input('routes', []),
             'infrastructure' => $request->input('infrastructure', []),
             'notes' => $request->input('notes', ''),
+            'lead_id' => $request->input('lead_id'),
             'health' => $request->input('health', [
                 'lighthouse' => ['perf' => 100, 'seo' => 100, 'best' => 100, 'a11y' => 100],
                 'tools' => ['ga4' => false, 'gsc' => false, 'sitemap' => false, 'robots' => false]
@@ -140,6 +146,8 @@ class WorkspaceController extends Controller
     public function upsertProject(Request $request, string $id)
     {
         $this->ensureAdmin($request);
+        // "sometimes": PATCHes parciais (health, dossier, infra...) não enviam lead_id
+        $request->validate(['lead_id' => 'sometimes|nullable|integer|exists:leads,id']);
 
         $project = Project::findOrFail($id);
         $data = $request->all();
@@ -320,6 +328,55 @@ class WorkspaceController extends Controller
         $this->ensureAdmin($request);
 
         $resource->delete();
+        return response()->json(['deleted' => true]);
+    }
+
+    // Campos ausentes no PATCH ficam fora do validated(), então a troca rápida pode enviar só { stage }
+    private function leadRules(bool $partial = false): array
+    {
+        return [
+            'name' => $partial ? 'sometimes|required|string|max:255' : 'required|string|max:255',
+            'company' => 'nullable|string|max:255',
+            'niche' => 'nullable|string|max:255',
+            'whatsapp' => 'nullable|string|max:255',
+            'instagram' => 'nullable|string|max:255',
+            'current_link' => 'nullable|string|max:2048',
+            'origin' => 'nullable|string|max:255',
+            'stage' => ['sometimes', 'required', Rule::in(Lead::STAGES)],
+            'notes' => 'nullable|string',
+            'last_contact_at' => 'nullable|date',
+        ];
+    }
+
+    public function indexLeads(Request $request)
+    {
+        $this->ensureAdmin($request);
+
+        return response()->json(Lead::orderByDesc('id')->get());
+    }
+
+    public function storeLead(Request $request)
+    {
+        $this->ensureAdmin($request);
+
+        $lead = Lead::create($request->validate($this->leadRules()));
+        return response()->json($lead->refresh(), 201);
+    }
+
+    public function updateLead(Request $request, Lead $lead)
+    {
+        $this->ensureAdmin($request);
+
+        $lead->update($request->validate($this->leadRules(partial: true)));
+        return response()->json($lead);
+    }
+
+    public function destroyLead(Request $request, Lead $lead)
+    {
+        $this->ensureAdmin($request);
+
+        // FK com nullOnDelete: os projetos vinculados continuam, apenas sem lead_id
+        $lead->delete();
         return response()->json(['deleted' => true]);
     }
 

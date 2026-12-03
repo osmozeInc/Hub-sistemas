@@ -6,22 +6,13 @@ import {
   ArrowUpRight, Filter, Gauge, FileCode, CalendarClock,
   Terminal, Palette, Search, Plus, CheckCircle2,
   Circle, Send, RotateCcw, Trash2, RefreshCw, Edit3, X, Save, Eye, EyeOff, Menu, Lock, Unlock,
-  ChevronDown, ChevronRight, BarChart3, ArrowUpDown, ArrowUp, ArrowDown, GripVertical
+  ChevronDown, ChevronRight, BarChart3, ArrowUpDown, ArrowUp, ArrowDown, GripVertical, Users
 } from 'lucide-react';
+import { API_BASE, apiFetch } from './lib/api';
+import LeadsModule from './components/LeadsModule';
 
-const API_BASE = import.meta.env.VITE_API_URL + 'api/workspace';
-
-// Wrapper que injeta automaticamente o Token de Login em todas as chamadas
-const apiFetch = (url, options = {}) => {
-  const token = localStorage.getItem('sev_auth_token');
-  const headers = {
-    Accept: 'application/json',
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {})
-  };
-  return fetch(url, { ...options, headers });
-};
+// Mesmo corte do sensor isMobile (< 1024px)
+const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth < 1024;
 
 function LoginScreen({ onLoginSuccess }) {
   const [email, setEmail] = useState('');
@@ -257,6 +248,7 @@ const EMPTY_PROJECT_TEMPLATE = {
     }
   ],
   notes: '',
+  lead_id: null,
   ga4_property_id: '',
   health: {
     skipLighthouse: false,
@@ -346,6 +338,7 @@ const normalizeProject = (p) => ({
   ...p,
   statusText: p.statusText ?? p.status_text ?? 'Ativo',
   notes: p.notes ?? '',
+  lead_id: p.lead_id ?? null,
   ga4_property_id: p.ga4_property_id ?? '',
   analyticsSummary: p.analyticsSummary || p.analytics_summary || {
     period: 'Últimos 30 dias',
@@ -818,6 +811,7 @@ export default function ProjectWorkspaceHub() {
   const [projects, setProjects] = useState([]);
   const [reminders, setReminders] = useState([]);
   const [resources, setResources] = useState([]);
+  const [leads, setLeads] = useState([]);
   const [usersList, setUsersList] = useState([]);
   const [userForm, setUserForm] = useState({ id: null, name: '', email: '', role: 'viewer', password: '' });
   const [userFormFeedback, setUserFormFeedback] = useState('');
@@ -834,7 +828,8 @@ export default function ProjectWorkspaceHub() {
   });
 
   const [selectedProjectId, setSelectedProjectId] = useState('sev-market');
-  const [globalModule, setGlobalModule] = useState('project');
+  // Admin no celular abre direto na captura de Leads
+  const [globalModule, setGlobalModule] = useState(() => (isAdmin && isMobileViewport() ? 'leads' : 'project'));
   const [projectSubTab, setProjectSubTab] = useState('overview');
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -1025,6 +1020,7 @@ export default function ProjectWorkspaceHub() {
         setProjects(normProjects.length ? normProjects : INITIAL_PROJECTS);
         setReminders(normReminders);
         setResources(fetchedResources);
+        setLeads(data.leads || []);
         setUsersList(data.users || []);
 
         if (normProjects.length > 0) {
@@ -1065,6 +1061,11 @@ export default function ProjectWorkspaceHub() {
   const referencesList = useMemo(
     () => resources.filter((r) => r.type === 'reference'),
     [resources]
+  );
+
+  const leadOptions = useMemo(
+    () => [...leads].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' })),
+    [leads]
   );
 
   const filteredProjects = useMemo(() => {
@@ -1199,6 +1200,8 @@ export default function ProjectWorkspaceHub() {
       <LoginScreen
         onLoginSuccess={(user) => {
           setCurrentUser(user);
+          // Admin no celular cai direto em Leads; demais logins (inclusive Leitor) começam no projeto
+          setGlobalModule(user?.role === 'admin' && isMobileViewport() ? 'leads' : 'project');
           fetchWorkspaceData();
         }}
       />
@@ -1293,7 +1296,12 @@ export default function ProjectWorkspaceHub() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     })
-      .then((res) => res.json())
+      .then(async (res) => {
+        const data = await res.json();
+        // Ex: 422 de lead_id inválido; não fecha o modal nem injeta a resposta de erro como projeto
+        if (!res.ok) throw new Error(data.message || 'Erro ao salvar projeto');
+        return data;
+      })
       .then((saved) => {
         const norm = normalizeProject(saved);
         if (editorMode === 'create') {
@@ -1309,6 +1317,7 @@ export default function ProjectWorkspaceHub() {
       .catch((err) => {
         console.error('Erro ao salvar projeto:', err);
         setIsSaving(false);
+        alert(err.message);
       });
   };
 
@@ -1781,6 +1790,21 @@ export default function ProjectWorkspaceHub() {
                   <Bookmark className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>Referências</span>
                 </button>
+
+                {/* Leads: só Admin; no mobile vem primeiro na faixa de abas */}
+                {isAdmin && (
+                  <button
+                    onClick={() => setGlobalModule('leads')}
+                    className={`shrink-0 max-lg:order-first flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium transition-all duration-200 ${
+                      globalModule === 'leads'
+                        ? 'bg-white/[0.12] text-white border border-white/20 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]'
+                        : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Leads</span>
+                  </button>
+                )}
 
                 {isAdmin && (
                   <button
@@ -2989,6 +3013,26 @@ export default function ProjectWorkspaceHub() {
             )}
 
             {/* ===============================================================
+                MODO LEADS & CLIENTES (APENAS ADMIN · CRIAR/EDITAR LIBERADO NO CELULAR)
+            =============================================================== */}
+            {globalModule === 'leads' && isAdmin && (
+              <LeadsModule
+                leads={leads}
+                setLeads={setLeads}
+                projects={projects}
+                canDelete={canEdit}
+                setConfirmDialog={setConfirmDialog}
+                onLeadDeleted={(leadId) =>
+                  setProjects((prev) => prev.map((p) => (p.lead_id === leadId ? { ...p, lead_id: null } : p)))
+                }
+                onOpenProject={(projectId) => {
+                  setSelectedProjectId(projectId);
+                  setGlobalModule('project');
+                }}
+              />
+            )}
+
+            {/* ===============================================================
                 MODO 5: GERENCIAMENTO DE USUÁRIOS & CREDENCIAIS (APENAS ADMIN)
             =============================================================== */}
             {globalModule === 'users' && isAdmin && (
@@ -4051,6 +4095,26 @@ export default function ProjectWorkspaceHub() {
                       className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white font-mono"
                     />
                   </div>
+                  {isAdmin && (
+                    <div className="md:col-span-2">
+                      <label className="block text-xs text-slate-400 mb-1">Lead / Cliente Vinculado (Opcional)</label>
+                      <select
+                        value={draftProject.lead_id ?? ''}
+                        onChange={(e) =>
+                          setDraftProject({ ...draftProject, lead_id: e.target.value ? Number(e.target.value) : null })
+                        }
+                        className="w-full bg-slate-900 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white"
+                      >
+                        <option value="">Nenhum lead vinculado</option>
+                        {leadOptions.map((lead) => (
+                          <option key={lead.id} value={lead.id}>
+                            {lead.company && lead.company !== lead.name ? `${lead.name} · ${lead.company}` : lead.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div className="md:col-span-2">
                     <label className="block text-xs text-slate-400 mb-1">Tags do Hover (Separadas por vírgula)</label>
                     <input
