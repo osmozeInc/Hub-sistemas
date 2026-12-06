@@ -201,7 +201,7 @@ class Ga4Service
             }
         }
 
-        throw new \Exception('Property ID numérico do GA4 não configurado. Preencha na aba "4. Lighthouse & GA4".');
+        throw new \Exception('Property ID numérico do GA4 não configurado. Preencha na aba "4. Saúde & SEO" do editor.');
     }
 
     private function resolveCredentials(): string|array

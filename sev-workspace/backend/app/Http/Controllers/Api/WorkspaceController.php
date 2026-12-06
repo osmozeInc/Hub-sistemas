@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\AuditUnavailableException;
 use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use App\Models\Project;
@@ -10,6 +11,7 @@ use App\Models\Resource;
 use App\Models\User;
 use App\Services\ProjectAuditService;
 use App\Services\Ga4Service;
+use App\Support\ProjectHealth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -135,6 +137,7 @@ class WorkspaceController extends Controller
     {
         $this->ensureAdmin($request);
         $request->validate($this->projectRules());
+        $request->validate(ProjectHealth::rules());
 
         $title = $request->input('title', 'Novo Projeto');
 
@@ -154,10 +157,8 @@ class WorkspaceController extends Controller
             'infrastructure' => $request->input('infrastructure', []),
             'notes' => $request->input('notes', ''),
             'lead_id' => $request->input('lead_id'),
-            'health' => $request->input('health', [
-                'lighthouse' => ['perf' => 100, 'seo' => 100, 'best' => 100, 'a11y' => 100],
-                'tools' => ['ga4' => false, 'gsc' => false, 'sitemap' => false, 'robots' => false]
-            ]),
+            // Sem health no request: monitoramento padrão e tudo ainda não verificado
+            'health' => ProjectHealth::forWrite($request->input('health'), null),
             'analytics_summary' => $request->input('analytics_summary', $request->input('analyticsSummary', [
                 'period' => 'Mês Atual',
                 'totalClicks' => 0,
@@ -177,6 +178,7 @@ class WorkspaceController extends Controller
         $this->ensureAdmin($request);
         // Só os campos de projectRules(); "sometimes" mantém os PATCHes parciais (health, dossier, infra...)
         $data = $request->validate($this->projectRules());
+        $request->validate(ProjectHealth::rules());
 
         $project = Project::findOrFail($id);
 
@@ -187,6 +189,11 @@ class WorkspaceController extends Controller
             $data['analytics_summary'] = $data['analyticsSummary'];
         }
         unset($data['statusText'], $data['analyticsSummary']);
+
+        if (array_key_exists('health', $data)) {
+            // Converte o formato antigo e mantém o que só a auditoria escreve (datas, erros, GA4/robots/sitemap)
+            $data['health'] = ProjectHealth::forWrite($data['health'], $project->health ?? []);
+        }
 
         $project->update($data);
 
@@ -208,9 +215,12 @@ class WorkspaceController extends Controller
         $this->ensureAdmin($request);
 
         $project = Project::findOrFail($id);
-        $updated = $auditService->auditProject($project);
 
-        return response()->json($updated);
+        try {
+            return response()->json($auditService->auditProject($project));
+        } catch (AuditUnavailableException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
     }
 
     public function syncGa4(Request $request, string $id, Ga4Service $ga4Service)
@@ -282,7 +292,8 @@ class WorkspaceController extends Controller
             'palette' => $project->palette ?? [],
             'dossier' => $safeDossier,
             'routes' => $project->routes ?? [],
-            'health' => $project->health ?? [],
+            // Só os itens monitorados que o portal mostra, sem datas, erros e URLs internas
+            'health' => ProjectHealth::forPublic($project->health),
             'analyticsSummary' => $project->analytics_summary ?? [],
             'updatedAt' => $project->updated_at?->format('d/m/Y H:i'),
         ]);

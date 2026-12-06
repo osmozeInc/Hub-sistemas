@@ -87,12 +87,137 @@ class ProjectWriteTest extends TestCase
         $this->makeProject();
 
         $this->patchJson('/api/workspace/projects/'.self::ID, [
-            'health' => ['skipLighthouse' => true, 'tools' => ['ga4' => true]],
+            'health' => ['monitoring' => ['lighthouse' => false]],
         ])->assertOk();
 
         $saved = Project::find(self::ID);
-        $this->assertTrue($saved->health['skipLighthouse']);
+        $this->assertFalse($saved->health['monitoring']['lighthouse']);
         $this->assertSame('Site Teste', $saved->title);
+    }
+
+    public function test_salvar_converte_formato_antigo_e_remove_flags(): void
+    {
+        $this->makeProject();
+
+        $this->patchJson('/api/workspace/projects/'.self::ID, [
+            'health' => ['skipLighthouse' => true, 'skipSeo' => false, 'audit_error' => 'x', 'tools' => []],
+        ])->assertOk();
+
+        $health = Project::find(self::ID)->health;
+        $this->assertSame(
+            ['lighthouse' => false, 'ga4' => true, 'clarity' => true, 'robots' => true, 'sitemap' => true, 'gsc' => true],
+            $health['monitoring'],
+        );
+        $this->assertArrayNotHasKey('skipLighthouse', $health);
+        $this->assertArrayNotHasKey('skipSeo', $health);
+        $this->assertArrayNotHasKey('audit_error', $health);
+    }
+
+    public function test_salvar_sem_monitoring_mantem_o_gravado(): void
+    {
+        $this->makeProject(['health' => ['monitoring' => ['ga4' => false, 'clarity' => true]]]);
+
+        $this->patchJson('/api/workspace/projects/'.self::ID, ['health' => ['tools' => []]])->assertOk();
+
+        $monitoring = Project::find(self::ID)->health['monitoring'];
+        $this->assertFalse($monitoring['ga4']);
+        $this->assertTrue($monitoring['clarity']);
+        $this->assertTrue($monitoring['lighthouse']);
+    }
+
+    public function test_salvar_preserva_o_que_so_a_auditoria_escreve(): void
+    {
+        $this->makeProject(['health' => [
+            'monitoring' => ['ga4' => true, 'gsc' => true],
+            'tools' => ['ga4' => true, 'robots' => true, 'sitemap' => false, 'gsc' => true, 'clarity' => true],
+            'checkedAt' => ['ga4' => '2026-12-05T18:00:00-03:00', 'gsc' => '2026-12-05T18:00:00-03:00'],
+            'errors' => ['sitemap' => 'Tempo esgotado sem resposta do site'],
+            'sitemapUrl' => 'https://exemplo.com.br/sitemap.xml',
+            'lighthouse' => ['perf' => 90, 'seo' => 90, 'best' => 90, 'a11y' => 90],
+        ]]);
+
+        // Cópia antiga do cliente: resultados diferentes, sem datas nem erros, GSC desmarcado à mão
+        $this->patchJson('/api/workspace/projects/'.self::ID, ['health' => [
+            'monitoring' => ['ga4' => true, 'gsc' => true],
+            'tools' => ['ga4' => false, 'robots' => false, 'sitemap' => true, 'gsc' => false, 'clarity' => true],
+            'checkedAt' => ['ga4' => '2020-01-01T00:00:00-03:00'],
+            'lighthouse' => ['perf' => 90, 'seo' => 90, 'best' => 90, 'a11y' => 90],
+            'clarityUrl' => 'https://clarity.microsoft.com/projects/view/abc',
+        ]])->assertOk();
+
+        $health = Project::find(self::ID)->health;
+        $this->assertSame(['ga4' => true, 'robots' => true, 'sitemap' => false, 'gsc' => false, 'clarity' => true], $health['tools']);
+        // GSC desmarcado perde a data de detecção; a do GA4 continua a gravada
+        $this->assertSame(['ga4' => '2026-12-05T18:00:00-03:00'], $health['checkedAt']);
+        $this->assertSame('Tempo esgotado sem resposta do site', $health['errors']['sitemap']);
+        $this->assertSame('https://exemplo.com.br/sitemap.xml', $health['sitemapUrl']);
+        $this->assertSame('https://clarity.microsoft.com/projects/view/abc', $health['clarityUrl']);
+    }
+
+    public function test_nota_do_lighthouse_editada_a_mao_perde_a_data_da_auditoria(): void
+    {
+        $this->makeProject(['health' => [
+            'lighthouse' => ['perf' => 90, 'seo' => 90, 'best' => 90, 'a11y' => 90],
+            'checkedAt' => ['lighthouse' => '2026-12-05T18:00:00-03:00', 'ga4' => '2026-12-05T18:00:00-03:00'],
+        ]]);
+
+        $this->patchJson('/api/workspace/projects/'.self::ID, ['health' => [
+            'lighthouse' => ['perf' => 75, 'seo' => 90, 'best' => 90, 'a11y' => 90],
+        ]])->assertOk();
+
+        $health = Project::find(self::ID)->health;
+        $this->assertSame(75, $health['lighthouse']['perf']);
+        $this->assertSame(['ga4' => '2026-12-05T18:00:00-03:00'], $health['checkedAt']);
+    }
+
+    public function test_monitoring_invalido_retorna_422(): void
+    {
+        $this->makeProject();
+
+        $this->patchJson('/api/workspace/projects/'.self::ID, ['health' => ['monitoring' => ['ga4' => 'talvez']]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('health.monitoring.ga4');
+    }
+
+    public function test_criar_projeto_usa_monitoramento_padrao_e_nada_verificado(): void
+    {
+        $id = $this->postJson('/api/workspace/projects', [
+            'title' => 'Novo Site',
+            // Cliente não decide resultado automático
+            'health' => ['tools' => ['ga4' => true, 'gsc' => true], 'checkedAt' => ['ga4' => 'x']],
+        ])->assertCreated()->json('id');
+
+        $health = Project::find($id)->health;
+        $this->assertSame(
+            ['lighthouse' => true, 'ga4' => true, 'clarity' => false, 'robots' => true, 'sitemap' => true, 'gsc' => true],
+            $health['monitoring'],
+        );
+        $this->assertFalse($health['tools']['ga4']);
+        $this->assertTrue($health['tools']['gsc']);
+        $this->assertArrayNotHasKey('checkedAt', $health);
+    }
+
+    public function test_portal_publico_so_expoe_itens_monitorados(): void
+    {
+        $this->makeProject([
+            'domain' => ['current' => 'exemplo.com.br', 'share_token' => 'tok-publico'],
+            'health' => [
+                'monitoring' => ['lighthouse' => false, 'ga4' => true, 'clarity' => false, 'gsc' => true],
+                'lighthouse' => ['perf' => 50, 'seo' => 50, 'best' => 50, 'a11y' => 50],
+                'tools' => ['ga4' => true, 'gsc' => false, 'clarity' => true],
+                'checkedAt' => ['ga4' => '2026-12-05T18:00:00-03:00'],
+                'errors' => ['gsc' => 'Falha na consulta DNS'],
+                'sitemapUrl' => 'https://exemplo.com.br/sitemap.xml',
+            ],
+        ]);
+
+        $health = $this->getJson('/api/workspace/public/tok-publico')->assertOk()->json('health');
+
+        $this->assertNull($health['lighthouse']);
+        $this->assertSame(['ga4' => true, 'gsc' => false], $health['tools']);
+        $this->assertArrayNotHasKey('checkedAt', $health);
+        $this->assertArrayNotHasKey('errors', $health);
+        $this->assertArrayNotHasKey('sitemapUrl', $health);
     }
 
     public function test_salvar_nao_desloca_last_audited_at(): void

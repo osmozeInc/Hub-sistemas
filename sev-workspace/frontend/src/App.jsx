@@ -9,7 +9,19 @@ import {
   ChevronDown, ChevronRight, BarChart3, ArrowUpDown, ArrowUp, ArrowDown, GripVertical, Users
 } from 'lucide-react';
 import { API_BASE, apiFetch } from './lib/api';
+import {
+  DEFAULT_MONITORING,
+  MANUAL_TOOLS,
+  MONITORING_ITEMS,
+  TOOL_ITEMS,
+  describePending,
+  formatDateTime,
+  getPendingItems,
+  resolveMonitoring,
+  withoutLegacyHealthKeys
+} from './lib/monitoring';
 import LeadsModule from './components/LeadsModule';
+import { MonitoringSettings, MonitoringToolRow } from './components/Monitoring';
 
 // Mesmo corte do sensor isMobile (< 1024px)
 const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth < 1024;
@@ -251,8 +263,7 @@ const EMPTY_PROJECT_TEMPLATE = {
   lead_id: null,
   ga4_property_id: '',
   health: {
-    skipLighthouse: false,
-    skipIndexing: false,
+    monitoring: { ...DEFAULT_MONITORING },
     clarityUrl: '',
     lighthouse: { perf: 0, seo: 0, best: 0, a11y: 0 },
     tools: { ga4: false, gsc: false, sitemap: false, robots: false, clarity: false }
@@ -287,9 +298,6 @@ const getStageMeta = (status) => {
   return { label: status || 'Customizado', dot: 'bg-cyan-400', badge: status || 'Ativo' };
 };
 
-const isLighthouseSkipped = (health) => Boolean(health?.skipLighthouse ?? health?.skipSeo);
-const isIndexingSkipped = (health) => Boolean(health?.skipIndexing ?? health?.skipSeo);
-
 const getStagePriority = (status) => {
   const s = (status || '').toLowerCase();
   if (s === 'warning' || s.includes('pend') || s.includes('alerta') || s.includes('revis')) return 0;
@@ -310,16 +318,13 @@ const getProjectCompleteness = (p) => {
     Boolean(p.notes?.trim())
   ];
 
-  if (!isIndexingSkipped(p.health)) {
-    checks.push(
-      Boolean(p.health?.tools?.ga4),
-      Boolean(p.health?.tools?.gsc),
-      Boolean(p.health?.tools?.sitemap),
-      Boolean(p.health?.tools?.robots)
-    );
-  }
+  // Só os itens monitorados contam
+  const monitoring = resolveMonitoring(p.health);
+  TOOL_ITEMS.forEach((key) => {
+    if (monitoring[key]) checks.push(Boolean(p.health?.tools?.[key]));
+  });
 
-  if (!isLighthouseSkipped(p.health)) {
+  if (monitoring.lighthouse) {
     const lh = p.health?.lighthouse || {};
     checks.push((lh.perf || 0) + (lh.seo || 0) + (lh.best || 0) + (lh.a11y || 0) > 0);
   }
@@ -329,7 +334,7 @@ const getProjectCompleteness = (p) => {
 };
 
 const getLighthouseAvg = (p) => {
-  if (isLighthouseSkipped(p.health)) return -1;
+  if (!resolveMonitoring(p.health).lighthouse) return -1;
   const lh = p.health?.lighthouse || {};
   return Math.round(((lh.perf || 0) + (lh.seo || 0) + (lh.best || 0) + (lh.a11y || 0)) / 4);
 };
@@ -357,9 +362,11 @@ const normalizeProject = (p) => ({
   routes: Array.isArray(p.routes) ? p.routes : [],
   infrastructure: Array.isArray(p.infrastructure) ? p.infrastructure : [],
   domain: p.domain || { current: '', future: '', dnsProvider: '' },
+  // Formato antigo (skipSeo etc.) vira health.monitoring; o backend faz o mesmo ao salvar
   health: {
     clarityUrl: '',
-    ...(p.health || {}),
+    ...withoutLegacyHealthKeys(p.health),
+    monitoring: resolveMonitoring(p.health),
     lighthouse: { perf: 0, seo: 0, best: 0, a11y: 0, ...(p.health?.lighthouse || {}) },
     tools: { ga4: false, gsc: false, sitemap: false, robots: false, clarity: false, ...(p.health?.tools || {}) }
   }
@@ -474,6 +481,13 @@ function PublicClientPortal({ token }) {
   const isSingleLanding =
     (project.routes || []).length <= 1 &&
     (!project.routes?.[0]?.path || project.routes[0].path === '/' || project.routes[0].path === '/index.html');
+  // O cliente só vê os itens monitorados (a API já filtra; o resolver cobre o formato antigo)
+  const monitoring = resolveMonitoring(project.health);
+  const portalTools = [
+    { key: 'ga4', label: 'Medição de Cliques & Conversões' },
+    { key: 'gsc', label: 'Presença nas Buscas do Google' },
+    { key: 'clarity', label: 'Análise de Comportamento & Cliques' }
+  ].filter((t) => monitoring[t.key]);
 
   return (
     <div className="fixed inset-0 w-full h-full overflow-y-auto bg-slate-950 text-slate-100 font-sans p-4 sm:p-8">
@@ -611,22 +625,20 @@ function PublicClientPortal({ token }) {
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Qualidade & Desempenho da Página
               </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">Avaliação oficial Google</p>
+              {monitoring.lighthouse && <p className="text-[11px] text-slate-400 mt-0.5">Avaliação oficial Google</p>}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <CircularLighthouseGauge score={project.health?.lighthouse?.perf || 0} label="Velocidade" />
-              <CircularLighthouseGauge score={project.health?.lighthouse?.seo || 0} label="Alcance no Google" />
-              <CircularLighthouseGauge score={project.health?.lighthouse?.best || 0} label="Segurança & Padrões" />
-              <CircularLighthouseGauge score={project.health?.lighthouse?.a11y || 0} label="Acessibilidade" />
-            </div>
+            {monitoring.lighthouse && (
+              <div className="grid grid-cols-2 gap-3">
+                <CircularLighthouseGauge score={project.health?.lighthouse?.perf || 0} label="Velocidade" />
+                <CircularLighthouseGauge score={project.health?.lighthouse?.seo || 0} label="Alcance no Google" />
+                <CircularLighthouseGauge score={project.health?.lighthouse?.best || 0} label="Segurança & Padrões" />
+                <CircularLighthouseGauge score={project.health?.lighthouse?.a11y || 0} label="Acessibilidade" />
+              </div>
+            )}
 
-            <div className="space-y-2 pt-2 border-t border-white/10">
-              {[
-                { key: 'ga4', label: 'Medição de Cliques & Conversões' },
-                { key: 'gsc', label: 'Presença nas Buscas do Google' },
-                { key: 'clarity', label: 'Análise de Comportamento & Cliques' }
-              ].map((t) => {
+            <div className={`space-y-2 ${monitoring.lighthouse ? 'pt-2 border-t border-white/10' : ''}`}>
+              {portalTools.map((t) => {
                 const ok = project.health?.tools?.[t.key];
                 return (
                   <div key={t.key} className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/5 text-xs">
@@ -817,14 +829,18 @@ export default function ProjectWorkspaceHub() {
   const [userFormFeedback, setUserFormFeedback] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isAuditing, setIsAuditing] = useState(false);
+  // { projectId, text }: só aparece no projeto que foi auditado
+  const [auditError, setAuditError] = useState(null);
 
   const [customCategories, setCustomCategories] = useState(() => {
     const saved = localStorage.getItem('sev_custom_categories');
     return saved ? JSON.parse(saved) : ['Vitrine', 'Institucional', 'Landing Page', 'Sistema Web'];
   });
   const [customStages, setCustomStages] = useState(() => {
-    const saved = localStorage.getItem('sev_custom_stages');
-    return saved ? JSON.parse(saved) : ['active', 'warning', 'dev', 'test'];
+    const saved = JSON.parse(localStorage.getItem('sev_custom_stages') || 'null');
+    // 'warning' saiu dos padrões: a pendência agora é calculada pelos itens monitorados.
+    // Continua na lista (allStages) enquanto algum projeto estiver nesse estágio.
+    return Array.isArray(saved) ? saved.filter((stage) => stage !== 'warning') : ['active', 'dev', 'test'];
   });
 
   const [selectedProjectId, setSelectedProjectId] = useState('sev-market');
@@ -1082,13 +1098,15 @@ export default function ProjectWorkspaceHub() {
       const matchesStage =
         stageFilter === 'all' || p.status === stageFilter;
 
+      // Item desligado não entra no filtro técnico
+      const monitoring = resolveMonitoring(p.health);
+      const tools = p.health?.tools || {};
       const matchesAudit =
         auditFilter === 'all' ||
-        (!isIndexingSkipped(p.health) && (
-          (auditFilter === 'missing_ga4' && !p.health?.tools?.ga4) ||
-          (auditFilter === 'gsc_verified' && p.health?.tools?.gsc) ||
-          (auditFilter === 'missing_sitemap' && !p.health?.tools?.sitemap)
-        ));
+        (auditFilter === 'pending' && getPendingItems(p).length > 0) ||
+        (auditFilter === 'missing_ga4' && monitoring.ga4 && !tools.ga4) ||
+        (auditFilter === 'gsc_verified' && monitoring.gsc && tools.gsc) ||
+        (auditFilter === 'missing_sitemap' && monitoring.sitemap && !tools.sitemap);
 
       return matchesSearch && matchesChip && matchesStage && matchesAudit;
     });
@@ -1144,16 +1162,18 @@ export default function ProjectWorkspaceHub() {
   const agencyMetrics = useMemo(() => {
     const total = projects.length;
     const active = projects.filter((p) => p.status === 'active').length;
-    const warning = projects.filter((p) => p.status === 'warning').length;
+    // Pendência calculada pelos itens monitorados, não pelo estágio
+    const pending = projects.filter((p) => getPendingItems(p).length > 0).length;
     const dev = projects.filter((p) => p.status === 'dev').length;
 
-    const monitoredLighthouse = projects.filter((p) => !isLighthouseSkipped(p.health));
-    const monitoredIndexing = projects.filter((p) => !isIndexingSkipped(p.health));
-    const skippedSeo = projects.filter((p) => isLighthouseSkipped(p.health) && isIndexingSkipped(p.health)).length;
+    const withMonitoring = projects.map((p) => ({ p, m: resolveMonitoring(p.health) }));
+    const monitoredLighthouse = withMonitoring.filter(({ m }) => m.lighthouse).map(({ p }) => p);
+    const unmonitored = withMonitoring.filter(({ m }) => MONITORING_ITEMS.every((key) => !m[key])).length;
+    const countMissing = (key) => withMonitoring.filter(({ p, m }) => m[key] && !p.health?.tools?.[key]).length;
 
-    const missingGa4 = monitoredIndexing.filter((p) => !p.health?.tools?.ga4).length;
-    const missingGsc = monitoredIndexing.filter((p) => !p.health?.tools?.gsc).length;
-    const missingSitemap = monitoredIndexing.filter((p) => !p.health?.tools?.sitemap).length;
+    const missingGa4 = countMissing('ga4');
+    const missingGsc = countMissing('gsc');
+    const missingSitemap = countMissing('sitemap');
 
     const avgPerf = monitoredLighthouse.length
       ? Math.round(monitoredLighthouse.reduce((acc, p) => acc + (p.health?.lighthouse?.perf || 0), 0) / monitoredLighthouse.length)
@@ -1179,8 +1199,8 @@ export default function ProjectWorkspaceHub() {
     const doneRem = reminders.length - pendingRem;
 
     return {
-      total, active, warning, dev,
-      monitoredCount: monitoredLighthouse.length, skippedSeo,
+      total, active, pending, dev,
+      monitoredCount: monitoredLighthouse.length, unmonitored,
       missingGa4, missingGsc, missingSitemap,
       avgPerf, avgSeo,
       totalRoutes, totalInfra, pendingMigrations,
@@ -1478,8 +1498,9 @@ export default function ProjectWorkspaceHub() {
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  // Só Clarity e GSC são manuais; GA4, robots.txt e sitemap vêm da auditoria
   const toggleHealthTool = (toolKey) => {
-    if (!canEdit) return; // Evita clique acidental no celular ou por visitante
+    if (!canEdit || !MANUAL_TOOLS.includes(toolKey)) return; // Evita clique acidental no celular ou por visitante
 
     const updatedHealth = {
       ...selectedProject.health,
@@ -1538,15 +1559,25 @@ export default function ProjectWorkspaceHub() {
 
   const triggerLiveAudit = () => {
     if (!canEdit) return;
+    const projectId = selectedProject.id;
     setIsAuditing(true);
-    apiFetch(`${API_BASE}/projects/${selectedProject.id}/audit`, { method: 'POST' })
-      .then((res) => res.json())
+    setAuditError(null);
+    apiFetch(`${API_BASE}/projects/${projectId}/audit`, { method: 'POST' })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        // Ex: 422 sem domínio; falhas de cada item voltam em health.errors com 200
+        if (!res.ok) throw new Error(data.message || 'Erro ao auditar o projeto');
+        return data;
+      })
       .then((updatedProj) => {
         const normalized = normalizeProject(updatedProj);
         setProjects((prev) => prev.map((p) => (p.id === normalized.id ? normalized : p)));
         setIsAuditing(false);
       })
-      .catch(() => setIsAuditing(false));
+      .catch((err) => {
+        setIsAuditing(false);
+        setAuditError({ projectId, text: err.message });
+      });
   };
 
   const handleSyncGa4 = () => {
@@ -1681,6 +1712,12 @@ export default function ProjectWorkspaceHub() {
   };
 
   const activeStageMeta = getStageMeta(selectedProject.status);
+  const selectedMonitoring = resolveMonitoring(selectedProject.health);
+  const selectedTools = TOOL_ITEMS.filter((key) => selectedMonitoring[key]);
+  const selectedPending = getPendingItems(selectedProject);
+  const hasAnyMonitoring = MONITORING_ITEMS.some((key) => selectedMonitoring[key]);
+  const selectedAuditError = auditError?.projectId === selectedProject.id ? auditError.text : null;
+  const draftMonitoring = resolveMonitoring(draftProject.health);
 
   return (
     <div className="fixed inset-0 w-full h-full overflow-hidden bg-slate-950 text-slate-100 text-left font-sans antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
@@ -1867,6 +1904,7 @@ export default function ProjectWorkspaceHub() {
               {projects.map((proj) => {
                 const active = proj.id === selectedProject.id;
                 const meta = getStageMeta(proj.status);
+                const pendingItems = getPendingItems(proj);
                 return (
                   <button
                     key={proj.id}
@@ -1882,6 +1920,11 @@ export default function ProjectWorkspaceHub() {
                   >
                     <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
                     <span className="truncate max-w-[130px]">{proj.title}</span>
+                    {pendingItems.length > 0 && (
+                      <span title={describePending(pendingItems)} className="shrink-0 text-amber-400">
+                        <AlertCircle className="w-3 h-3" />
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1932,6 +1975,19 @@ export default function ProjectWorkspaceHub() {
                         <span className={`h-2 w-2 rounded-full ${activeStageMeta.dot}`} />
                         {selectedProject.statusText || activeStageMeta.label}
                       </span>
+                      {selectedPending.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setProjectSubTab('seo')}
+                          title={describePending(selectedPending)}
+                          className="px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 flex items-center gap-1 transition"
+                        >
+                          <AlertCircle className="w-3 h-3" />
+                          <span>
+                            {selectedPending.length === 1 ? '1 pendência' : `${selectedPending.length} pendências`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-end gap-4">
                       <h1 className="!mb-2 !mt-4 text-xl sm:text-2xl font-bold leading-none tracking-tight text-white ">
@@ -2362,7 +2418,7 @@ export default function ProjectWorkspaceHub() {
                         projectSubTab === 'seo' ? 'xl:col-span-3' : 'xl:col-span-1'
                       } p-4 sm:p-5 rounded-2xl backdrop-blur-xl bg-white/[0.03] border border-white/10 flex flex-col justify-between space-y-5`}
                     >
-                      {isLighthouseSkipped(selectedProject.health) && isIndexingSkipped(selectedProject.health) ? (
+                      {!hasAnyMonitoring ? (
                         <div className="flex flex-col items-center justify-center text-center py-10 px-4 space-y-3 my-auto">
                           <Gauge className="w-7 h-7 text-slate-600" />
                           <div className="space-y-1">
@@ -2370,7 +2426,7 @@ export default function ProjectWorkspaceHub() {
                               Saúde & SEO desativados
                             </p>
                             <p className="text-[11px] text-slate-500 max-w-xs">
-                              Lighthouse e Indexação estão desativados para este projeto.
+                              Nenhum item de monitoramento está ligado para este projeto.
                             </p>
                           </div>
                           {canEdit && (
@@ -2382,257 +2438,204 @@ export default function ProjectWorkspaceHub() {
                               }}
                               className="text-[11px] text-cyan-400 hover:text-cyan-300 underline"
                             >
-                              Reativar nas configurações
+                              Escolher itens nas configurações
                             </button>
                           )}
                         </div>
                       ) : (
-                        <div>
-                          {/* Bloco Lighthouse */}
-                          {isLighthouseSkipped(selectedProject.health) ? (
-                            <div className="p-3.5 rounded-xl bg-black/30 border border-white/5 mb-5 flex items-center justify-between gap-2">
-                              <div>
-                                <p className="text-xs font-semibold text-slate-300">Lighthouse desativado</p>
-                                <p className="text-[11px] text-slate-500">Métricas de auditoria não monitoradas.</p>
-                              </div>
-                              {canEdit && (
+                        <div className="space-y-5">
+                          {/* Cabeçalho: última auditoria e botão de auditar (cobre todos os itens ligados) */}
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                                <Gauge className="w-4 h-4 text-emerald-400" />
+                                <span>Saúde & SEO</span>
+                              </h2>
+                              <p className="text-[10px] text-slate-500 mt-1">
+                                Última auditoria: {formatDateTime(selectedProject.last_audited_at) || 'nunca'}
+                              </p>
+                            </div>
+                            {canEdit && (
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={() => {
                                     openEditModal(selectedProject);
                                     setEditorTab('seo');
                                   }}
-                                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline shrink-0"
+                                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline"
                                 >
                                   Configurar
                                 </button>
-                              )}
-                            </div>
-                          ) : (
-                            <>
-                              <div className="flex items-center justify-between mb-4">
-                                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                                  <Gauge className="w-4 h-4 text-emerald-400" />
-                                  <span>Lighthouse Scores</span>
-                                </h2>
-                                {canEdit && projectSubTab === 'seo' && (
+                                {projectSubTab === 'seo' && (
                                   <button
+                                    type="button"
                                     onClick={triggerLiveAudit}
                                     disabled={isAuditing}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono text-emerald-300 flex items-center gap-1 transition"
+                                    title="Verifica agora os itens ligados no domínio atual"
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono text-emerald-300 flex items-center gap-1 transition disabled:opacity-50"
                                   >
                                     <RefreshCw className={`w-3 h-3 ${isAuditing ? 'animate-spin' : ''}`} />
                                     <span>{isAuditing ? 'Auditando...' : 'Auditar URL'}</span>
                                   </button>
                                 )}
                               </div>
+                            )}
+                          </div>
 
-                              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 gap-2.5 mb-5">
+                          {selectedAuditError && (
+                            <p className="text-[11px] text-rose-300">{selectedAuditError}</p>
+                          )}
+
+                          {/* Bloco Lighthouse */}
+                          {selectedMonitoring.lighthouse && (
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
+                                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                                  Lighthouse
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  {formatDateTime(selectedProject.health.checkedAt?.lighthouse)
+                                    ? `Verificado em ${formatDateTime(selectedProject.health.checkedAt.lighthouse)}`
+                                    : 'Notas manuais ou aguardando auditoria'}
+                                </span>
+                              </div>
+                              {selectedProject.health.errors?.lighthouse && (
+                                <p className="text-[10px] text-amber-300 mb-2">
+                                  Última verificação falhou: {selectedProject.health.errors.lighthouse}
+                                </p>
+                              )}
+                              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 gap-2.5">
                                 <CircularLighthouseGauge score={selectedProject.health.lighthouse.perf} label="Performance" />
                                 <CircularLighthouseGauge score={selectedProject.health.lighthouse.seo} label="SEO" />
                                 <CircularLighthouseGauge score={selectedProject.health.lighthouse.best} label="Best Practices" />
                                 <CircularLighthouseGauge score={selectedProject.health.lighthouse.a11y} label="Acessibilidade" />
                               </div>
-                            </>
+                            </div>
                           )}
 
-                          {/* Bloco Switches de Indexação */}
-                          {isIndexingSkipped(selectedProject.health) ? (
-                            <div className="p-3.5 rounded-xl bg-black/30 border border-white/5 flex items-center justify-between gap-2">
-                              <div>
-                                <p className="text-xs font-semibold text-slate-300">Indexação & Tags desativadas</p>
-                                <p className="text-[11px] text-slate-500">GA4, GSC, sitemap e robots.txt ignorados.</p>
-                              </div>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    openEditModal(selectedProject);
-                                    setEditorTab('seo');
-                                  }}
-                                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline shrink-0"
-                                >
-                                  Configurar
-                                </button>
-                              )}
-                            </div>
-                          ) : (
+                          {/* Tags & Indexação: só os itens ligados */}
+                          {selectedTools.length > 0 && (
                             <div className="space-y-2">
                               <div className="flex items-center justify-between mb-2">
                                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                                  Switches de Indexação & Tags
+                                  Tags & Indexação
                                 </span>
                                 <span className="text-[10px] text-slate-500">
                                   {canEdit ? 'Salvo no Postgres' : 'Somente Leitura'}
                                 </span>
                               </div>
 
-                              {[
-                                { key: 'ga4', label: 'Google Analytics 4 (GA4)', desc: 'Rastreamento de tráfego e cliques' },
-                                { key: 'gsc', label: 'Google Search Console', desc: 'Propriedade verificada no Google' },
-                                { key: 'sitemap', label: 'Arquivo sitemap.xml', desc: 'Índice de rotas enviado ao GSC' },
-                                { key: 'robots', label: 'Arquivo robots.txt', desc: 'Permissões de crawling ativas' },
-                                { key: 'clarity', label: 'Microsoft Clarity', desc: 'Mapas de calor e gravações de sessão' }
-                              ].map((tool) => {
-                                const isActive = Boolean(selectedProject.health?.tools?.[tool.key]);
-                                const clarityUrl = tool.key === 'clarity' ? selectedProject.health?.clarityUrl?.trim() : '';
+                              {selectedTools.map((key) => (
+                                <MonitoringToolRow
+                                  key={key}
+                                  itemKey={key}
+                                  health={selectedProject.health}
+                                  canEdit={canEdit}
+                                  onToggle={toggleHealthTool}
+                                />
+                              ))}
+                            </div>
+                          )}
 
-                                return (
-                                  <div
-                                    key={tool.key}
-                                    role={canEdit ? 'button' : undefined}
-                                    tabIndex={canEdit ? 0 : undefined}
-                                    onClick={() => toggleHealthTool(tool.key)}
-                                    onKeyDown={(e) => {
-                                      if (canEdit && (e.key === 'Enter' || e.key === ' ')) {
-                                        e.preventDefault();
-                                        toggleHealthTool(tool.key);
-                                      }
-                                    }}
-                                    className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
-                                      canEdit ? 'cursor-pointer' : 'cursor-default'
-                                    } ${
-                                      isActive
-                                        ? 'bg-emerald-950/20 border-emerald-500/25 hover:border-emerald-400/50'
-                                        : 'bg-rose-950/20 border-rose-500/25 hover:border-rose-400/50'
-                                    }`}
-                                  >
-                                    <div className="min-w-0">
-                                      <p className="text-xs font-medium text-slate-200">{tool.label}</p>
-                                      <p className="text-[10px] text-slate-400">{tool.desc}</p>
-                                    </div>
+                          {/* Resumo GA4 p/ WhatsApp */}
+                          {selectedMonitoring.ga4 && (
+                            <div className="pt-4 border-t border-white/10">
+                              <div className="p-3.5 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                                    <Send className="w-3.5 h-3.5 text-cyan-400" />
+                                    Resumo GA4 p/ WhatsApp
+                                  </span>
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        openEditModal(selectedProject);
+                                        setEditorTab('seo');
+                                      }}
+                                      className="text-[11px] text-cyan-400 hover:text-cyan-300 transition"
+                                    >
+                                      Editar
+                                    </button>
+                                  )}
+                                </div>
 
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      {clarityUrl && (
-                                        <a
-                                          href={clarityUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          title="Abrir painel no Microsoft Clarity"
-                                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-slate-300 hover:text-cyan-200 transition"
-                                        >
-                                          <ExternalLink className="w-3.5 h-3.5" />
-                                        </a>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                  <div className="text-[11px] text-slate-300 leading-relaxed space-y-0.5">
+                                    <p>
+                                      Usuários: <strong>{selectedProject.analyticsSummary.activeUsers ?? selectedProject.analyticsSummary.totalClicks ?? 0}</strong>
+                                      {selectedProject.analyticsSummary.sessions > 0 && (
+                                        <> · Sessões: <strong>{selectedProject.analyticsSummary.sessions}</strong></>
                                       )}
-
-                                      <div
-                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 ${
-                                          isActive
-                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                                        }`}
-                                      >
-                                        {isActive ? (
-                                          <>
-                                            <ShieldCheck className="w-3.5 h-3.5" />
-                                            <span>Ativo</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <AlertCircle className="w-3.5 h-3.5" />
-                                            <span>Pendente</span>
-                                          </>
-                                        )}
-                                      </div>
-                                    </div>
+                                      {' '}· WhatsApp: <strong className="text-emerald-300">{selectedProject.analyticsSummary.whatsappClicks ?? 0}</strong>
+                                      {(selectedProject.analyticsSummary.engagementCount ?? 0) > 0 && (
+                                        <> · Engajamento: <strong>{selectedProject.analyticsSummary.engagementCount}</strong></>
+                                      )}
+                                    </p>
+                                    <p className="text-slate-400">
+                                      {selectedProject.analyticsSummary.topSource || selectedProject.analyticsSummary.topCity ? (
+                                        <>
+                                          {selectedProject.analyticsSummary.topSource && (
+                                            <>Canal: <span className="text-cyan-300 font-medium">{selectedProject.analyticsSummary.topSource}</span></>
+                                          )}
+                                          {selectedProject.analyticsSummary.topSource && selectedProject.analyticsSummary.topCity && ' · '}
+                                          {selectedProject.analyticsSummary.topCity && (
+                                            <>Cidade: <span className="text-indigo-300 font-medium">{selectedProject.analyticsSummary.topCity}</span></>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <>Destaque: <code className="text-cyan-300">{selectedProject.analyticsSummary.topPage || 'Aguardando dados'}</code></>
+                                      )}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500">
+                                      {selectedProject.analyticsSummary.lastSyncedAt
+                                        ? `Último sync com o GA4: ${selectedProject.analyticsSummary.lastSyncedAt}`
+                                        : 'Ainda sem sync com o GA4 (dados manuais)'}
+                                    </p>
                                   </div>
-                                );
-                              })}
 
-                              {/* Resumo GA4 p/ WhatsApp */}
-                              <div className="pt-4 mt-2 border-t border-white/10">
-                                <div className="p-3.5 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                                      <Send className="w-3.5 h-3.5 text-cyan-400" />
-                                      Resumo GA4 p/ WhatsApp
-                                    </span>
+                                  <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
                                     {canEdit && (
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          openEditModal(selectedProject);
-                                          setEditorTab('seo');
-                                        }}
-                                        className="text-[11px] text-cyan-400 hover:text-cyan-300 transition"
+                                        onClick={handleSyncGa4}
+                                        disabled={isSyncingGa4}
+                                        title="Sincronizar últimos 30 dias via API do GA4"
+                                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-medium text-emerald-200 flex items-center gap-1.5 transition disabled:opacity-50"
                                       >
-                                        Editar
+                                        <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isSyncingGa4 ? 'animate-spin' : ''}`} />
+                                        <span>{isSyncingGa4 ? 'Sync...' : 'Sync GA4'}</span>
                                       </button>
                                     )}
-                                  </div>
 
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                    <div className="text-[11px] text-slate-300 leading-relaxed space-y-0.5">
-                                      <p>
-                                        Usuários: <strong>{selectedProject.analyticsSummary.activeUsers ?? selectedProject.analyticsSummary.totalClicks ?? 0}</strong>
-                                        {selectedProject.analyticsSummary.sessions > 0 && (
-                                          <> · Sessões: <strong>{selectedProject.analyticsSummary.sessions}</strong></>
-                                        )}
-                                        {' '}· WhatsApp: <strong className="text-emerald-300">{selectedProject.analyticsSummary.whatsappClicks ?? 0}</strong>
-                                        {(selectedProject.analyticsSummary.engagementCount ?? 0) > 0 && (
-                                          <> · Engajamento: <strong>{selectedProject.analyticsSummary.engagementCount}</strong></>
-                                        )}
-                                      </p>
-                                      <p className="text-slate-400">
-                                        {selectedProject.analyticsSummary.topSource || selectedProject.analyticsSummary.topCity ? (
-                                          <>
-                                            {selectedProject.analyticsSummary.topSource && (
-                                              <>Canal: <span className="text-cyan-300 font-medium">{selectedProject.analyticsSummary.topSource}</span></>
-                                            )}
-                                            {selectedProject.analyticsSummary.topSource && selectedProject.analyticsSummary.topCity && ' · '}
-                                            {selectedProject.analyticsSummary.topCity && (
-                                              <>Cidade: <span className="text-indigo-300 font-medium">{selectedProject.analyticsSummary.topCity}</span></>
-                                            )}
-                                          </>
-                                        ) : (
-                                          <>Destaque: <code className="text-cyan-300">{selectedProject.analyticsSummary.topPage || 'Aguardando dados'}</code></>
-                                        )}
-                                      </p>
-                                    </div>
-
-                                    <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
-                                      {canEdit && (
-                                        <button
-                                          type="button"
-                                          onClick={handleSyncGa4}
-                                          disabled={isSyncingGa4}
-                                          title="Sincronizar últimos 30 dias via API do GA4"
-                                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-medium text-emerald-200 flex items-center gap-1.5 transition disabled:opacity-50"
-                                        >
-                                          <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isSyncingGa4 ? 'animate-spin' : ''}`} />
-                                          <span>{isSyncingGa4 ? 'Sync...' : 'Sync GA4'}</span>
-                                        </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleCopy(generateWhatsAppReport(selectedProject), `report-${selectedProject.id}`)
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-[11px] font-medium text-slate-200 hover:text-cyan-200 flex items-center gap-1.5 transition"
+                                    >
+                                      {copiedKey === `report-${selectedProject.id}` ? (
+                                        <>
+                                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                          <span>Copiado</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3.5 h-3.5 text-cyan-400" />
+                                          <span>Copiar</span>
+                                        </>
                                       )}
-
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleCopy(generateWhatsAppReport(selectedProject), `report-${selectedProject.id}`)
-                                        }
-                                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-[11px] font-medium text-slate-200 hover:text-cyan-200 flex items-center gap-1.5 transition"
-                                      >
-                                        {copiedKey === `report-${selectedProject.id}` ? (
-                                          <>
-                                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span>Copiado</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Copy className="w-3.5 h-3.5 text-cyan-400" />
-                                            <span>Copiar</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    </div>
+                                    </button>
                                   </div>
-
-                                  {ga4Feedback && (
-                                    <p className={`text-[11px] ${ga4Feedback.type === 'err' ? 'text-rose-300' : 'text-emerald-300'}`}>
-                                      {ga4Feedback.text}
-                                    </p>
-                                  )}
                                 </div>
+
+                                {ga4Feedback && (
+                                  <p className={`text-[11px] ${ga4Feedback.type === 'err' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                    {ga4Feedback.text}
+                                  </p>
+                                )}
                               </div>
                             </div>
                           )}
@@ -3212,6 +3215,7 @@ export default function ProjectWorkspaceHub() {
             {filteredProjects.map((project) => {
               const isSelected = project.id === selectedProject.id && globalModule === 'project';
               const stMeta = getStageMeta(project.status);
+              const pendingItems = getPendingItems(project);
               return (
                 <article
                   key={project.id}
@@ -3239,6 +3243,16 @@ export default function ProjectWorkspaceHub() {
                         {stMeta.badge}
                       </span>
                     </div>
+
+                    {pendingItems.length > 0 && (
+                      <div
+                        title={describePending(pendingItems)}
+                        className="absolute top-2.5 left-2.5 px-2 py-1 rounded-full backdrop-blur-md bg-black/65 border border-amber-400/40 flex items-center gap-1"
+                      >
+                        <AlertCircle className="w-3 h-3 text-amber-400" />
+                        <span className="text-[10px] font-medium text-amber-200">{pendingItems.length}</span>
+                      </div>
+                    )}
 
                     <div className="absolute inset-0 p-3 backdrop-blur-md bg-slate-950/80 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-center items-center text-center">
                       <span className="text-[10px] font-mono uppercase tracking-widest text-cyan-300 mb-2">
@@ -3398,6 +3412,7 @@ export default function ProjectWorkspaceHub() {
                         <div className="space-y-1 mt-2">
                           {[
                             { id: 'all', label: 'Sem Filtro Técnico' },
+                            { id: 'pending', label: 'Com pendência' },
                             { id: 'missing_ga4', label: 'GA4 Pendente' },
                             { id: 'gsc_verified', label: 'GSC Verificado' },
                             { id: 'missing_sitemap', label: 'Sem Sitemap.xml' }
@@ -3619,7 +3634,7 @@ export default function ProjectWorkspaceHub() {
                     </div>
                     <div className="flex justify-between text-xs">
                       <span className="text-slate-400">Com Pendência</span>
-                      <span className="font-mono text-amber-300">{agencyMetrics.warning}</span>
+                      <span className="font-mono text-amber-300">{agencyMetrics.pending}</span>
                     </div>
                     <div className="flex justify-between text-xs">
                       <span className="text-slate-400">Em Desenvolvimento</span>
@@ -3654,10 +3669,10 @@ export default function ProjectWorkspaceHub() {
                       <span className="text-slate-400">Sem Sitemap</span>
                       <span className="font-mono text-amber-300">{agencyMetrics.missingSitemap}</span>
                     </div>
-                    {agencyMetrics.skippedSeo > 0 && (
+                    {agencyMetrics.unmonitored > 0 && (
                       <div className="flex justify-between text-xs pt-1 border-t border-white/5">
-                        <span className="text-slate-500">SEO Desativado</span>
-                        <span className="font-mono text-slate-400">{agencyMetrics.skippedSeo}</span>
+                        <span className="text-slate-500">Sem Monitoramento</span>
+                        <span className="font-mono text-slate-400">{agencyMetrics.unmonitored}</span>
                       </div>
                     )}
                   </div>
@@ -3849,6 +3864,7 @@ export default function ProjectWorkspaceHub() {
                 className="bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200"
               >
                 <option value="all">Filtro Técnico: Todos</option>
+                <option value="pending">Com pendência</option>
                 <option value="missing_ga4">GA4 Pendente</option>
                 <option value="gsc_verified">GSC Verificado</option>
                 <option value="missing_sitemap">Sem Sitemap.xml</option>
@@ -3860,6 +3876,7 @@ export default function ProjectWorkspaceHub() {
             {filteredProjects.map((project) => {
               const isSelected = project.id === selectedProject.id;
               const stMeta = getStageMeta(project.status);
+              const pendingItems = getPendingItems(project);
               return (
                 <article
                   key={project.id}
@@ -3885,6 +3902,15 @@ export default function ProjectWorkspaceHub() {
                       <span className="text-[10px] font-mono text-cyan-300 uppercase">
                         {project.category}
                       </span>
+                      {pendingItems.length > 0 && (
+                        <span
+                          title={describePending(pendingItems)}
+                          className="ml-auto px-1.5 py-px rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300 flex items-center gap-1"
+                        >
+                          <AlertCircle className="w-3 h-3" />
+                          {pendingItems.length}
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-sm font-bold text-white truncate mt-0.5">{project.title}</h3>
                     <p className="text-xs text-slate-400 truncate">{project.subtitle}</p>
@@ -3925,7 +3951,7 @@ export default function ProjectWorkspaceHub() {
                 { id: 'geral', label: '1. Geral & Domínios' },
                 { id: 'ficha', label: '2. Ficha & Paleta' },
                 { id: 'rotas', label: '3. Rotas & Infra' },
-                { id: 'seo', label: '4. Lighthouse & GA4' },
+                { id: 'seo', label: '4. Saúde & SEO' },
                 { id: 'notas', label: '5. Anotações' }
               ].map((t) => (
                 <button
@@ -4577,63 +4603,22 @@ export default function ProjectWorkspaceHub() {
                 </div>
               )}
 
-              {/* ABA 4: LIGHTHOUSE & RELATÓRIO GA4 */}
+              {/* ABA 4: SAÚDE & SEO (itens monitorados, notas do Lighthouse e dados do GA4) */}
               {editorTab === 'seo' && (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <label className="flex items-start gap-3 p-3.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer hover:border-cyan-500/30 transition">
-                      <input
-                        type="checkbox"
-                        checked={isLighthouseSkipped(draftProject.health)}
-                        onChange={(e) =>
-                          setDraftProject({
-                            ...draftProject,
-                            health: {
-                              ...draftProject.health,
-                              skipSeo: false,
-                              skipLighthouse: e.target.checked,
-                              skipIndexing: isIndexingSkipped(draftProject.health)
-                            }
-                          })
-                        }
-                        className="mt-0.5 accent-cyan-400"
-                      />
-                      <div>
-                        <p className="text-xs font-semibold text-white">Não monitorar Lighthouse</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          Desativa notas de Performance, SEO, Boas Práticas e Acessibilidade.
-                        </p>
-                      </div>
-                    </label>
+                  <MonitoringSettings
+                    monitoring={draftMonitoring}
+                    onChange={(monitoring) =>
+                      setDraftProject({ ...draftProject, health: { ...draftProject.health, monitoring } })
+                    }
+                  />
 
-                    <label className="flex items-start gap-3 p-3.5 rounded-xl bg-black/40 border border-white/10 cursor-pointer hover:border-cyan-500/30 transition">
-                      <input
-                        type="checkbox"
-                        checked={isIndexingSkipped(draftProject.health)}
-                        onChange={(e) =>
-                          setDraftProject({
-                            ...draftProject,
-                            health: {
-                              ...draftProject.health,
-                              skipSeo: false,
-                              skipLighthouse: isLighthouseSkipped(draftProject.health),
-                              skipIndexing: e.target.checked
-                            }
-                          })
-                        }
-                        className="mt-0.5 accent-cyan-400"
-                      />
-                      <div>
-                        <p className="text-xs font-semibold text-white">Não monitorar Indexação & Tags</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          Ignora GA4, GSC, sitemap.xml e robots.txt na tela e nos filtros.
-                        </p>
-                      </div>
-                    </label>
-                  </div>
-
-                  <div className={isLighthouseSkipped(draftProject.health) ? 'opacity-40 pointer-events-none' : ''}>
-                    <h3 className="text-sm font-bold text-white mb-3">Notas do Google Lighthouse (0 a 100)</h3>
+                  {/* fieldset desabilitado bloqueia também o teclado, não só o mouse */}
+                  <fieldset disabled={!draftMonitoring.lighthouse} className="min-w-0 pt-4 border-t border-white/10 disabled:opacity-40">
+                    <h3 className="text-sm font-bold text-white">Notas do Google Lighthouse (0 a 100)</h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5 mb-3">
+                      A auditoria substitui estas notas. Editar à mão apaga a data da última verificação.
+                    </p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {[
                         { key: 'perf', label: 'Performance' },
@@ -4665,14 +4650,14 @@ export default function ProjectWorkspaceHub() {
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </fieldset>
 
-                  <div className={`pt-4 border-t border-white/10 space-y-5 ${isIndexingSkipped(draftProject.health) ? 'opacity-40 pointer-events-none' : ''}`}>
+                  <div className="pt-4 border-t border-white/10 space-y-5">
                     {/* Integrações: GA4 Property ID + Clarity URL */}
                     <div>
                       <h3 className="text-sm font-bold text-white mb-3">Integrações de Analytics & Mapas de Calor</h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
+                        <fieldset disabled={!draftMonitoring.ga4} className="min-w-0 disabled:opacity-40">
                           <label className="block text-xs text-slate-400 mb-1">
                             GA4 Property ID (somente números, não usar G-...)
                           </label>
@@ -4688,9 +4673,9 @@ export default function ProjectWorkspaceHub() {
                             placeholder="Ex: 459182736"
                             className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-cyan-300"
                           />
-                        </div>
+                        </fieldset>
 
-                        <div>
+                        <fieldset disabled={!draftMonitoring.clarity} className="min-w-0 disabled:opacity-40">
                           <label className="block text-xs text-slate-400 mb-1">
                             URL do Painel Microsoft Clarity
                           </label>
@@ -4709,12 +4694,12 @@ export default function ProjectWorkspaceHub() {
                             placeholder="https://clarity.microsoft.com/projects/view/..."
                             className="w-full bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-slate-200"
                           />
-                        </div>
+                        </fieldset>
                       </div>
                     </div>
 
                     {/* Dados do Resumo Mensal GA4 */}
-                    <div>
+                    <fieldset disabled={!draftMonitoring.ga4} className="min-w-0 disabled:opacity-40">
                       <h3 className="text-sm font-bold text-white mb-3">Dados do Resumo GA4 (Preenchidos no Sync ou Manualmente)</h3>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         <div>
@@ -4814,7 +4799,7 @@ export default function ProjectWorkspaceHub() {
                           />
                         </div>
                       </div>
-                    </div>
+                    </fieldset>
                   </div>
                 </div>
               )}
