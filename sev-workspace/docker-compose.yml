@@ -20,6 +20,8 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    environment:
+      PORT: "8000" # o Dockerfile usa ${PORT:-8080}, o padrão do Cloud Run
     volumes:
       - ./backend:/var/www/html
     depends_on:
