@@ -11,8 +11,9 @@ class Project extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
+    // Sem 'id': o storeProject gera o ID e nenhum mass assignment pode trocá-lo
     protected $fillable = [
-        'id', 'title', 'subtitle', 'category', 'status', 'status_text',
+        'title', 'subtitle', 'category', 'status', 'status_text',
         'image', 'ga4_property_id', 'gsc_site_url', 'tags', 'domain', 'infrastructure',
         'palette', 'dossier', 'routes', 'health', 'analytics_summary', 'last_audited_at', 'notes', 'lead_id'
     ];

@@ -103,16 +103,42 @@ class WorkspaceController extends Controller
         ]);
     }
 
+    // Campos de projeto que o cliente pode gravar. id, last_audited_at e timestamps ficam de fora
+    // (são do servidor); um campo novo gravável precisa entrar aqui, senão é descartado.
+    private function projectRules(): array
+    {
+        return [
+            'title' => 'sometimes|required|string|max:255',
+            'subtitle' => 'sometimes|nullable|string|max:255',
+            'category' => 'sometimes|required|string|max:255',
+            'status' => 'sometimes|required|string|max:255',
+            'status_text' => 'sometimes|nullable|string|max:255',
+            'statusText' => 'sometimes|nullable|string|max:255',
+            'image' => 'sometimes|nullable|string|max:255',
+            'ga4_property_id' => 'sometimes|nullable|string|max:255',
+            'gsc_site_url' => 'sometimes|nullable|string|max:255',
+            'notes' => 'sometimes|nullable|string',
+            'lead_id' => 'sometimes|nullable|integer|exists:leads,id',
+            'tags' => 'sometimes|array',
+            'domain' => 'sometimes|array',
+            'palette' => 'sometimes|array',
+            'dossier' => 'sometimes|array',
+            'routes' => 'sometimes|array',
+            'infrastructure' => 'sometimes|nullable|array',
+            'health' => 'sometimes|array',
+            'analytics_summary' => 'sometimes|array',
+            'analyticsSummary' => 'sometimes|array',
+        ];
+    }
+
     public function storeProject(Request $request)
     {
         $this->ensureAdmin($request);
-        $request->validate(['lead_id' => 'nullable|integer|exists:leads,id']);
+        $request->validate($this->projectRules());
 
         $title = $request->input('title', 'Novo Projeto');
-        $id = $request->input('id') ?: Str::slug($title) . '-' . Str::lower(Str::random(4));
 
-        $project = Project::create([
-            'id' => $id,
+        $project = new Project([
             'title' => $title,
             'subtitle' => $request->input('subtitle', ''),
             'category' => $request->input('category', 'Vitrine'),
@@ -139,6 +165,9 @@ class WorkspaceController extends Controller
                 'topPage' => '/index.html'
             ])),
         ]);
+        // O ID é sempre gerado aqui: um id vindo do request é ignorado
+        $project->id = Str::slug($title) . '-' . Str::lower(Str::random(4));
+        $project->save();
 
         return response()->json($project, 201);
     }
@@ -146,11 +175,10 @@ class WorkspaceController extends Controller
     public function upsertProject(Request $request, string $id)
     {
         $this->ensureAdmin($request);
-        // "sometimes": PATCHes parciais (health, dossier, infra...) não enviam lead_id
-        $request->validate(['lead_id' => 'sometimes|nullable|integer|exists:leads,id']);
+        // Só os campos de projectRules(); "sometimes" mantém os PATCHes parciais (health, dossier, infra...)
+        $data = $request->validate($this->projectRules());
 
         $project = Project::findOrFail($id);
-        $data = $request->all();
 
         if (isset($data['statusText'])) {
             $data['status_text'] = $data['statusText'];
@@ -158,6 +186,7 @@ class WorkspaceController extends Controller
         if (isset($data['analyticsSummary'])) {
             $data['analytics_summary'] = $data['analyticsSummary'];
         }
+        unset($data['statusText'], $data['analyticsSummary']);
 
         $project->update($data);
 

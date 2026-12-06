@@ -10,7 +10,7 @@ class WorkspaceSeeder extends Seeder
 {
     public function run(): void
     {
-        Project::create([
+        Project::forceCreate([
             'id' => 'sev-market',
             'title' => 'Sev Market',
             'subtitle' => 'Site Institucional & Ecossistema',
@@ -35,7 +35,7 @@ class WorkspaceSeeder extends Seeder
             'analytics_summary' => ['period' => 'Outubro', 'totalClicks' => 1420, 'whatsappClicks' => 318, 'topPage' => '/orcamento']
         ]);
 
-        Project::create([
+        Project::forceCreate([
             'id' => 'personal-amanda',
             'title' => 'Personal Amanda',
             'subtitle' => 'Site Vitrine + Subpágina de Roupas',
