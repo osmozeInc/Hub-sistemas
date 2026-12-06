@@ -1498,63 +1498,81 @@ export default function ProjectWorkspaceHub() {
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  // PATCH parcial; rejeita com a mensagem da API quando a resposta não é 2xx
+  const patchProject = (projectId, body) =>
+    apiFetch(`${API_BASE}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body)
+    }).then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Não foi possível salvar a alteração.');
+      return data;
+    });
+
+  // Troca otimista de um campo do projeto; se a API recusar, desfaz só esse campo e avisa
+  const optimisticToggle = (projectId, apply, body, errorLabel) => {
+    setProjects((prev) => prev.map((proj) => (proj.id === projectId ? apply(proj, false) : proj)));
+    patchProject(projectId, body).catch((err) => {
+      setProjects((prev) => prev.map((proj) => (proj.id === projectId ? apply(proj, true) : proj)));
+      alert(`${errorLabel}: ${err.message}`);
+    });
+  };
+
   // Só Clarity e GSC são manuais; GA4, robots.txt e sitemap vêm da auditoria
   const toggleHealthTool = (toolKey) => {
     if (!canEdit || !MANUAL_TOOLS.includes(toolKey)) return; // Evita clique acidental no celular ou por visitante
 
-    const updatedHealth = {
-      ...selectedProject.health,
-      tools: {
-        ...selectedProject.health.tools,
-        [toolKey]: !selectedProject.health.tools[toolKey]
-      }
-    };
+    const previous = Boolean(selectedProject.health.tools?.[toolKey]);
+    const setTool = (proj, value) => ({
+      ...proj,
+      health: { ...proj.health, tools: { ...proj.health.tools, [toolKey]: value } }
+    });
+    const updatedHealth = setTool(selectedProject, !previous).health;
 
-    setProjects((prev) =>
-      prev.map((proj) => (proj.id === selectedProject.id ? { ...proj, health: updatedHealth } : proj))
+    optimisticToggle(
+      selectedProject.id,
+      (proj, revert) => setTool(proj, revert ? previous : !previous),
+      { health: updatedHealth },
+      'Erro ao salvar o status'
     );
-
-    apiFetch(`${API_BASE}/projects/${selectedProject.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ health: updatedHealth })
-    }).catch((err) => console.error('Erro ao salvar switch:', err));
   };
 
   const toggleDossierSecret = (e, index) => {
     e.stopPropagation();
     if (!isAdmin) return;
 
-    const updatedDossier = selectedProject.dossier.map((item, idx) =>
-      idx === index ? { ...item, is_secret: !item.is_secret } : item
-    );
+    const previous = Boolean(selectedProject.dossier[index]?.is_secret);
+    const setSecret = (proj, value) => ({
+      ...proj,
+      dossier: proj.dossier.map((item, idx) => (idx === index ? { ...item, is_secret: value } : item))
+    });
 
-    setProjects((prev) =>
-      prev.map((proj) => (proj.id === selectedProject.id ? { ...proj, dossier: updatedDossier } : proj))
+    optimisticToggle(
+      selectedProject.id,
+      (proj, revert) => setSecret(proj, revert ? previous : !previous),
+      { dossier: setSecret(selectedProject, !previous).dossier },
+      'Erro ao ocultar campo'
     );
-
-    apiFetch(`${API_BASE}/projects/${selectedProject.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ dossier: updatedDossier })
-    }).catch((err) => console.error('Erro ao ocultar campo:', err));
   };
 
   const toggleInfraSecret = (e, index) => {
     e.stopPropagation();
     if (!isAdmin) return;
 
-    const updatedInfra = (selectedProject.infrastructure || []).map((srv, idx) =>
-      idx === index ? { ...srv, is_secret: !srv.is_secret } : srv
-    );
+    const previous = Boolean(selectedProject.infrastructure?.[index]?.is_secret);
+    const setSecret = (proj, value) => ({
+      ...proj,
+      infrastructure: (proj.infrastructure || []).map((srv, idx) =>
+        idx === index ? { ...srv, is_secret: value } : srv
+      )
+    });
 
-    setProjects((prev) =>
-      prev.map((proj) => (proj.id === selectedProject.id ? { ...proj, infrastructure: updatedInfra } : proj))
+    optimisticToggle(
+      selectedProject.id,
+      (proj, revert) => setSecret(proj, revert ? previous : !previous),
+      { infrastructure: setSecret(selectedProject, !previous).infrastructure },
+      'Erro ao ocultar infra'
     );
-
-    apiFetch(`${API_BASE}/projects/${selectedProject.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ infrastructure: updatedInfra })
-    }).catch((err) => console.error('Erro ao ocultar infra:', err));
   };
 
   const triggerLiveAudit = () => {
