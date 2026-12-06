@@ -2538,8 +2538,8 @@ export default function ProjectWorkspaceHub() {
                             </div>
                           )}
 
-                          {/* Resumo GA4 p/ WhatsApp */}
-                          {selectedMonitoring.ga4 && (
+                          {/* Resumo GA4 p/ WhatsApp: só na aba Saúde & SEO (a Visão 360° não tem sync nem copiar) */}
+                          {projectSubTab === 'seo' && selectedMonitoring.ga4 && (
                             <div className="pt-4 border-t border-white/10">
                               <div className="p-3.5 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
                                 <div className="flex items-center justify-between gap-2">
