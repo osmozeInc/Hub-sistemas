@@ -1,0 +1,46 @@
+# Controle de versão e editor (pesados e inúteis no servidor)
+.git
+.gitignore
+.gitattributes
+.editorconfig
+.vscode
+.idea
+
+# Dependências (o vendor é instalado limpo, sem pacotes de dev, durante o build)
+vendor
+node_modules
+
+# Ambiente e segredos: em produção a configuração vem das variáveis do Cloud Run
+.env
+.env.*
+!.env.example
+auth.json
+*.sql
+
+# Storage local: storage/app guarda o JSON da service account do GA4
+storage/app/*
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/testing/*
+storage/framework/views/*
+storage/pail
+
+# Caches gerados localmente: o packages.php local registra providers de dev
+# (Pail, Pao, Collision) que não existem no vendor de produção e quebrariam o boot
+bootstrap/cache/*.php
+public/hot
+
+# Testes e documentação (não precisam ir para produção)
+tests
+phpunit.xml
+.phpunit.result.cache
+.phpunit.cache
+README.md
+CLAUDE.md
+AGENTS.md
+
+# Arquivos do próprio Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
